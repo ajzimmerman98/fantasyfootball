@@ -115,6 +115,11 @@ function nflWeek(state){
   const p=loadSchedule(state,w).then(g=>g.length&&g.every(x=>x.state==="post")?w+1:w).catch(()=>w);
   WK_MEMO[k]={ts:Date.now(),p};return p;
 }
+// Guillotine leagues (Sleeper league type 3): no head-to-head; each week the lowest score is chopped (eliminated), its
+// players go to waivers. A chopped team's roster stays, empty and locked, with settings.eliminated = the week it went.
+const isGuillotine=lg=>+((lg&&lg.settings)||{}).type===3;
+const isChopped=r=>+((r&&r.settings)||{}).eliminated>0;
+const aliveRosters=rs=>(rs||[]).filter(r=>!isChopped(r));
 // Shared by every tab: user, leagues, my roster and current starters in each league, player data
 // reuse = an automatic tab load: share a Sleeper load from the last minute instead of fetching again.
 // Buttons always load fresh, so lineup changes just made in the Sleeper app show up.
@@ -137,6 +142,8 @@ async function loadSleeperFresh(user,force,st){
     Promise.all(leagues.map(l=>week?api(`/league/${l.league_id}/matchups/${week}`,true).catch(()=>null):null))
   ]);
   const espnErrors=await addEspn(+state.season,u.user_id,leagues,rosters,matchups,players,st);
+  // Guillotine leagues you've been chopped from are left out everywhere (Sleeper keeps the empty roster, marked eliminated)
+  for(let i=leagues.length-1;i>=0;i--){const m=rosters[i].find(r=>r.owner_id===u.user_id);if(m&&isChopped(m)){leagues.splice(i,1);rosters.splice(i,1);matchups.splice(i,1)}}
   const mineAll=leagues.map((lg,i)=>rosters[i].find(r=>r.owner_id===u.user_id));
   const curAll=mineAll.map((r,i)=>r?currentStarters(r,matchups[i],week):null);
   // A rostered player missing from cached player data (new signing, position change) breaks the start/sit diff, so refresh once

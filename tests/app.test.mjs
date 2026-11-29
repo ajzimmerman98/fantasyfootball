@@ -90,6 +90,66 @@ test("new version banner: shown when the app's files change while it's open", as
   assert.deepEqual(errors, []);
 });
 
+test("guillotine: chop line on the Lineup tab, chop odds, just-chopped free agents; hidden once you're chopped", async () => {
+  state.guillotine = "alive";
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    assert.match(await text(page, "#status"), /3 league\(s\)/);
+    const chop = await card(page, 2);
+    assert.match(chop, /^Chop League .*\d+% chop risk/);
+    assert.match(chop, /🪓 Week 8 · 3 teams left \d+% chop risk Projected: you [\d.]+ \(\d(st|nd|rd) of 3\) · lowest: (rival|underdog) [\d.]+/);
+    assert.doesNotMatch(chop, /Week 8 vs/);              // no head-to-head opponent
+    assert.doesNotMatch(chop, /gone/);                   // the chopped team isn't counted
+    // Power Rankings: chopped team left out; chop odds instead of playoff odds
+    await page.click("#tb_power");
+    await page.selectOption("#pw_src", "wk:sleeper");
+    await page.click("#pw_go");
+    await page.waitForSelector("#pw_ui:not([hidden])", { timeout: 30000 });
+    await page.selectOption("#pw_league", "2");
+    await page.waitForFunction(() => /Chop odds/.test(document.getElementById("po_out").textContent) && /teams left/.test(document.getElementById("po_out").textContent), null, { timeout: 30000 });
+    const po = await text(page, "#po_out");
+    assert.match(po, /Week 8: 3 of 4 teams left/);
+    assert.match(po, /aj \(you\) (\d+%|<1%|>99%)/);
+    assert.doesNotMatch(po, /gone/);
+    assert.doesNotMatch(await text(page, "#pw_out"), /gone/);
+    // Free Agents: last week's chopped players are flagged
+    await page.click("#tb_fa");
+    await page.selectOption("#fa_src", "ecr:week");
+    await page.click("#fa_go");
+    await page.waitForSelector("#fa_ui:not([hidden])", { timeout: 30000 });
+    await page.selectOption("#fa_league", "2");
+    await page.selectOption("#fa_pos", "WR");
+    await page.waitForFunction(() => /Just chopped/.test(document.getElementById("fa_out").textContent), null, { timeout: 30000 });
+    assert.match(await text(page, "#fa_out"), /DK Metcalf WR PIT .*🪓 Just chopped \(week 7\)/);
+    assert.deepEqual(errors, []);
+  } finally { state.guillotine = null; }
+  // Chopped: the league is gone from every tab
+  state.guillotine = "chopped";
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    assert.match(await text(page, "#status"), /2 league\(s\)/);
+    assert.doesNotMatch(await text(page, "#out"), /Chop League/);
+    await page.click("#tb_trade");
+    await page.click("#tr_go");
+    await page.waitForSelector("#tr_ui:not([hidden])", { timeout: 30000 });
+    assert.doesNotMatch(await text(page, "#tr_league"), /Chop League/);
+    assert.deepEqual(errors, []);
+  } finally { state.guillotine = null; }
+});
+
+test("dynasty: taxi squad and injured reserve shown on the lineup card", async () => {
+  state.taxi = true;
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    const c = await card(page, 0);
+    assert.match(c, /Taxi squad \(1\) TAXI Tetairoa McMillan WR CAR/);
+    assert.deepEqual(errors, []);
+  } finally { state.taxi = false; }
+});
+
 test("lineup: every rankings source builds; saved lineups are kept per source", async () => {
   const env = newEnv();
   const { page, errors } = await openApp({ env, query: "?owner", connect: true });
