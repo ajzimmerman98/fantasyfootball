@@ -24,7 +24,11 @@ test("lineup: rankings, projected points, matchup preview, kickoff, weather and 
   assert.match(await text(page, "#status"), /Season 2026, week 8\. 2 league\(s\)\. Justin Boone's rankings updated/);
   // Both leagues are already set: collapsed to one line each, with the chance to win
   assert.equal(await page.$$eval("#out > details.lg.set:not([open])", (e) => e.length), 2);
-  assert.match(await text(page, "#out > .card:first-child summary"), /^Sleeper League ✓ Lineup is set · \d+% to win/);
+  assert.match(await text(page, "#out > .card summary"), /^Sleeper League ✓ Lineup is set · \d+% to win/);
+  // Summary bar: everything is set, so no buttons to jump to
+  assert.match(await text(page, "#out .sumbar"), /^All 2 lineups are set$/);
+  // Each league links to itself in Sleeper
+  assert.equal(await page.$eval("#out .card a.openl", (a) => a.href), "https://sleeper.com/leagues/L1");
   const c = await card(page, 0);
   assert.match(c, /Week 8 vs Rival FC \d+% to win/);
   assert.match(c, /Projected: you [\d.]+ · them [\d.]+/);
@@ -47,6 +51,42 @@ test("lineup: rankings, projected points, matchup preview, kickoff, weather and 
   assert.doesNotMatch(c, /Start Germie Bernard/);
   assert.doesNotMatch(c, /bench DK Metcalf/);
   assert.match(await card(page, 1), /Half League/);
+  assert.deepEqual(errors, []);
+});
+
+test("lineup: empty spot suggests a free agent; summary bar jumps to leagues that need changes", async () => {
+  state.injuries = { "7": "Out" }; // Josh Allen is out: Drake Maye replaces him in L1; L2 has no other QB
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    assert.match(await text(page, "#out .sumbar"), /^2 of 2 leagues need changes · 0 set Sleeper League · 1 swap Half League · 1 empty spot$/);
+    // The empty QB spot in L2: the best-ranked QB on no roster in that league, whose game hasn't started
+    const half = await card(page, 1);
+    assert.match(half, /QB Nobody eligible ➕ Pick up (.+) QB (BUF|MIA|NYJ|ATL|SEA|KC|JAX|CAR|NE|LV) Sun .*QB\d+/);
+    assert.doesNotMatch(half, /Pick up (Josh Allen|Drake Maye)/); // out, or on a roster in this league
+    // Jump buttons open the league
+    await page.$$eval("#out details.lg", (ds) => ds.forEach((d) => { d.open = false; }));
+    await page.click("#out .sumbar button.jump:has-text('Half League')");
+    assert.equal(await page.$eval("#out details.lg:has(summary b:text-is('Half League'))", (d) => d.open), true);
+    assert.deepEqual(errors, []);
+  } finally { state.injuries = {}; }
+});
+
+test("new version banner: shown when the app's files change while it's open", async () => {
+  const { page, errors } = await openApp();
+  const shown = await page.evaluate(async () => {
+    let size = 100;
+    window.fetch = async () => new Response("", { headers: { etag: `"6b0b9794-${size}"` } });
+    await checkForUpdate(true);            // first look: remembers the current files
+    const before = !!document.getElementById("upd");
+    await checkForUpdate(true);            // unchanged
+    const same = !!document.getElementById("upd");
+    size = 101;                            // a file changed
+    await checkForUpdate(true);
+    return [before, same, document.getElementById("upd")?.innerText];
+  });
+  assert.deepEqual(shown.slice(0, 2), [false, false]);
+  assert.match(shown[2], /A new version is available\s*Reload/);
   assert.deepEqual(errors, []);
 });
 
@@ -124,6 +164,7 @@ test("free agents: rostered players excluded; trending adds; trade value trends"
   for (const rostered of ["Jaxon Smith-Njigba", "Kenneth Walker", "Parker Washington", "Bijan Robinson"]) assert.ok(!out.includes(rostered), rostered);
   assert.match(out, /Over your starter/);
   await page.selectOption("#fa_src", "tvboone:ros");
+  await page.click("#fa_go");
   await page.waitForFunction(() => /Ranked by Justin Boone's trade value/.test(document.getElementById("fa_status").textContent), null, { timeout: 30000 });
   // The status line is set just before the list is drawn
   await page.waitForFunction(() => /Value \d+/.test(document.getElementById("fa_out").textContent), null, { timeout: 30000 });

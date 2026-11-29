@@ -67,11 +67,31 @@ function render(lg,roster,cur,players,ranks,opts){
   // The bench player closest behind a kept starter (within a few places on the same list), for a "Close call" note
   const rival=(c,slot)=>cands.filter(b=>!nw.has(b.id)&&!frozen.has(b.id)&&fits(slot,b.pos)&&close(c,b)&&b.rp>=c.rp).sort((x,y)=>x.rp-y.rp)[0];
   let h="",mu=null;
+  // Free agents for an empty spot: the best-ranked player on the week's list who's on no roster in this league and
+  // whose game hasn't started (ranked lists leave out players on bye)
+  const listKey=pos=>pos==="QB"?"QB":["RB","WR","TE"].includes(pos)?"FLEX":pos;
+  let taken=null;
+  const freeAgentFor=slot=>{
+    if(!opts.lists)return null;
+    if(!taken){taken={};for(const k of Object.keys(opts.lists)){const t=ranks[k];taken[k]=new Set();if(!t)continue;
+      for(const id of opts.rostered||[]){const p=players[id];if(p){const r=lookup(t,p);if(r!=null)taken[k].add(r)}}}}
+    const poss=STRICT.has(slot)?[slot]:FLEX[slot]||[],best=[];
+    for(const k of [...new Set(poss.map(listKey))]){const ps=opts.lists[k];if(!ps)continue;
+      const pc={};
+      for(const e of ps){const pos=k==="FLEX"?e.pos:k;pc[pos]=(pc[pos]||0)+1;
+        if(!poss.includes(pos)||taken[k].has(e.r))continue;
+        const g=opts.games?opts.games[teamKey(e.t)]:null;if(opts.games&&(!g||g.state!=="pre"))continue;
+        const fp={n:e.n,f:"",l:"",p:pos,t:e.t};
+        best.push({n:e.n,pos,t:e.t,r:e.r,rank:k==="FLEX"?`${pos}${pc[pos]} · FLEX ${e.r}`:pos+e.r,pts:opts.pts?opts.pts(fp):null,kick:g?`${fmtKick(g.date)} ${teamKey(e.t)===g.home?"vs "+g.away:"@ "+g.home}`:""});break}}
+    // A superflex spot: QB or skill player, whoever projects for more
+    return best.sort((a,b)=>(b.pts??-1)-(a.pts??-1))[0]||null;
+  };
   // Matchup preview: projected points of the suggested lineup (and your current one) vs the opponent's set lineup
   if(opts.opp&&opts.pts){const sum=a=>a.reduce((t,v)=>t+(v||0),0),my=sum(line.filter(Boolean).map(pv)),curPts=sum(realIds(starters).map(id=>opts.pts(players[id]))),them=sum(opts.opp.starters.map(id=>opts.pts(players[id])));
     if(my>0||them>0){mu={opp:opts.opp.name,my:+my.toFixed(1),them:+them.toFixed(1),win:Math.round(winProb(my,them)*100)};h+=matchupHtml(opts.opp,my,curPts,them,opts.week)}}
   slots.forEach((s,i)=>{const c=line[i];
-    if(!c){h+=`<div class="slot"><span class="s">${esc(s)}</span><span>Nobody eligible</span><span></span></div>`;return}
+    if(!c){const f=freeAgentFor(s);
+      h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>Nobody eligible${f?`<div class="fas">➕ Pick up ${esc(f.n)} <span class="r">${esc(f.pos)} ${esc(f.t||"FA")}</span>${f.kick?`<div class="gm">${esc(f.kick)}</div>`:""}</div>`:""}</span><span class="r">${f?esc(f.rank):""}${f?ptsHtml(f.pts):""}</span></div>`;return}
     const notes=[];if(opts.games&&!gm(c))notes.push("BYE");else if(c.rp===Infinity&&(ranks[c.pos]||(["RB","WR","TE"].includes(c.pos)&&ranks.FLEX)))notes.push(opts.games?"UNRANKED":"UNRANKED (bye?)");if(c.inj)notes.push(c.inj);
     const cc=!fixed[i]&&old.has(c.id)?rival(c,s):null,ccp=cc&&ptsOf(cc);
     const ccHtml=cc?`<div class="cc">Close call: ${esc(cc.name)} (${esc(rk(cc))}${ccp!=null?` · ${ccp} pts`:""})</div>`:"";
@@ -86,6 +106,8 @@ function render(lg,roster,cur,players,ranks,opts){
   if(nLocked)h+=`<div class="ok" style="margin-bottom:4px">🔒 ${nLocked} starter${nLocked>1?"s":""} already playing or done, so ${nLocked>1?"they stay":"he stays"} put.</div>`;
   if(!starts.length&&!sits.length)h+=`<div class="ok">No changes: your lineup already matches the rankings.</div>`;
   else h+=`<h3 class="swh">Make these swaps</h3>`+swapsHtml(pairSwaps(starts,sits,{slots,starters,line,gm,fits}),{rk,ptsOf,close});
+  const espn=lg.provider==="espn",link=espn?`https://fantasy.espn.com/football/team?leagueId=${encodeURIComponent(String(lg.league_id).replace(/^espn:/,""))}&teamId=${encodeURIComponent(roster.roster_id)}`:`https://sleeper.com/leagues/${encodeURIComponent(lg.league_id)}`;
+  h+=`<a class="openl" href="${esc(link)}" target="_blank" rel="noopener">Open in ${espn?"ESPN":"Sleeper"} ↗</a>`;
   h+=`</div>`;
   const bench=cands.filter(c=>!nw.has(c.id)).sort((a,b)=>a.rp===b.rp?a.name.localeCompare(b.name):a.rp<b.rp?-1:1);
   if(bench.length)h+=`<details class="bn"><summary>Bench (${bench.length})</summary>`+bench.map(c=>`<div class="slot${lockCls(c)}"><span class="s">BN</span><span>${lockIco(c)}${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`).join("")+`</details>`;
@@ -94,10 +116,12 @@ function render(lg,roster,cur,players,ranks,opts){
     slots:slots.map((s,i)=>{const c=line[i];return c?{slot:s,name:c.name,pos:c.pos,team:c.team||"",rank:rankTxt(c),pts:pv(c)}:{slot:s,name:null}}),
     starts:starts.map(c=>c.name+tg(c)),sits:sits.map(c=>c.name+tg(c))}});
   const needs=!!(starts.length||sits.length||line.some(x=>!x));
-  const nSw=Math.max(starts.length,sits.length),win=mu?` · ${mu.win}% to win`:"";
-  const tag=needs?`<span class="ndc">${nSw?`${nSw} swap${nSw>1?"s":""}`:"Empty spot"}${win}</span>`:`<span class="okc">✓ Lineup is set${win}</span>`;
-  const html=`<details class="card lg${needs?" need":" set"}"${needs?" open":""}><summary><b>${esc(lg.name)}</b> ${tag}</summary>${h}</details>`;
-  return{html,needs};
+  // Swaps = players coming in; a starter benched with nobody to replace him leaves an empty spot instead
+  const nSw=starts.length,empty=line.filter(x=>!x).length,win=mu?` · ${mu.win}% to win`:"";
+  const what=[nSw?`${nSw} swap${nSw>1?"s":""}`:"",empty?`${empty} empty spot${empty>1?"s":""}`:""].filter(Boolean).join(", ");
+  const tag=needs?`<span class="ndc">${esc(what)}${win}</span>`:`<span class="okc">✓ Lineup is set${win}</span>`;
+  const html=`<details class="card lg${needs?" need":" set"}" id="lg-${esc(String(lg.league_id).replace(/[^\w-]/g,"_"))}"${needs?" open":""}><summary><b>${esc(lg.name)}</b> ${tag}</summary>${h}</details>`;
+  return{html,needs,id:"lg-"+String(lg.league_id).replace(/[^\w-]/g,"_"),name:lg.name,swaps:nSw,empty};
 }
 const CLOSE_RANKS=3; // within this many places on the same rankings list counts as a close call
 // Pair each player coming in with one going out (preferring one whose spot he can take), soonest kickoff first
@@ -151,7 +175,8 @@ async function run(force,auto){
       gameInfo(state,week).catch(()=>null)]);
     const fatal=rk.flat().find(r=>r.err&&/not Boone/.test(r.err.message));if(fatal)throw fatal.err;
     const R={},P={},pubs={};
-    need.forEach((sc,j)=>{const t={};let pub=0;LISTS.forEach(([k],n)=>{const r=rk[j][n];if(r.ps&&r.ps.length){t[k]=parseList(listText(r.ps),k);pub=Math.max(pub,r.pub)}});if(Object.keys(t).length){R[sc]=t;pubs[sc]=pub}});
+    const RAW={};
+    need.forEach((sc,j)=>{const t={},raw={};let pub=0;LISTS.forEach(([k],n)=>{const r=rk[j][n];if(r.ps&&r.ps.length){t[k]=parseList(listText(r.ps),k);raw[k]=r.ps;pub=Math.max(pub,r.pub)}});if(Object.keys(t).length){R[sc]=t;RAW[sc]=raw;pubs[sc]=pub}});
     if(!Object.keys(R).length){const e=rk.flat().find(r=>r.err);throw e?e.err:new Error(`${srcLabel(source)} week ${week} rankings aren't published yet.`)}
     ptsNeed.forEach((sc,j)=>{const res=pj[j];if(!res)return;const t={};LISTS.forEach(([k],n)=>{const r=res[n];if(r&&r.ps&&r.ps.length)t[k]={table:parseList(listText(r.ps),k),pts:Object.fromEntries(r.ps.map(p=>[p.r,p.pts]))}});if(Object.keys(t).length)P[sc]=t});
     st.textContent=`Season ${state.season}, week ${week}. ${idx.length} league(s). ${srcLabel(source)}${source==="sleeper"?"":" rankings"} updated ${fmtTime(Math.max(...Object.values(pubs)))}.`;
@@ -164,14 +189,23 @@ async function run(force,auto){
       if(!ranks){cards.push({needs:true,html:`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">No ${sc==="HALF"?"half-PPR":"PPR"} rankings available.</div></div>`});return}
       const pt=P[leagueFormat(lg).sc];
       const pts=p=>{const k=p&&secOf(p.p),l=pt&&k&&pt[k];if(!l)return null;const r=lookup(l.table,p);return r==null?null:l.pts[r]??null};
-      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:opponent(mine,matchups[i],rosters[i],users[i])}));
+      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:opponent(mine,matchups[i],rosters[i],users[i]),
+        lists:RAW[sc],rostered:rosters[i].flatMap(r=>r.players||[])}));
     });
-    // Leagues with something to change first; the ones already set follow, collapsed to one line each
-    out.insertAdjacentHTML("beforeend",[...cards.filter(c=>c.needs),...cards.filter(c=>!c.needs)].map(c=>c.html).join(""));
+    // A summary bar, then leagues with something to change first; the ones already set follow, collapsed
+    out.insertAdjacentHTML("beforeend",summaryBar(cards)+[...cards.filter(c=>c.needs),...cards.filter(c=>!c.needs)].map(c=>c.html).join(""));
     if(synced())saveBuilds(+state.season,week,source,opts.collect).catch(e=>{st.textContent+=` Couldn't save: ${e.message}`});
   }catch(e){st.innerHTML=`<span class="err">${esc(e.message)}</span>`}
   $("go").disabled=false;
 }
+// "2 of 7 leagues need changes · 5 set", with a button per league that needs something (jumps to it and opens it)
+function summaryBar(cards){
+  const lg=cards.filter(c=>c.id),need=lg.filter(c=>c.needs);if(lg.length<2)return"";
+  const what=c=>[c.swaps?`${c.swaps} swap${c.swaps>1?"s":""}`:"",c.empty?`${c.empty} empty spot${c.empty>1?"s":""}`:""].filter(Boolean).join(", ");
+  return`<div class="sumbar"><div>${need.length?`<b>${need.length} of ${lg.length} leagues need changes</b> · ${lg.length-need.length} set`:`<b>All ${lg.length} lineups are set</b>`}</div>`+
+    (need.length?`<div class="jumps">${need.map(c=>`<button class="jump" data-jump="${esc(c.id)}">${esc(c.name)} · ${esc(what(c))}</button>`).join("")}</div>`:"")+`</div>`;
+}
+$("out").addEventListener("click",e=>{const id=e.target.closest("[data-jump]")?.dataset.jump;if(!id)return;const el=document.getElementById(id);if(el){el.open=true;el.scrollIntoView({behavior:"smooth",block:"start"})}});
 // This week's opponent from Sleeper's matchups: their set lineup, live points, and team name
 function opponent(mine,mm,rosters,users){
   if(!Array.isArray(mm))return null;

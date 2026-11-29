@@ -35,3 +35,22 @@ window.addEventListener("hashchange",()=>showTab(location.hash.slice(1)));
 showTab(location.hash.slice(1)||store.get("tab")||"lineup");
 $("go").onclick=()=>run(false);
 $("refresh").onclick=()=>run(true);
+
+// A newer version published while the app is open: offer to reload. GitHub Pages stamps every file with the publish
+// time (and the test copy shares the site), so changes are spotted by the app's own files' sizes instead.
+const APP_FILES=["index.html","css/app.css",...[...document.querySelectorAll("script[src]")].map(s=>s.getAttribute("src"))];
+let appPrint=null,appChecked=0;
+async function appFingerprint(){
+  const sizes=await Promise.all(APP_FILES.map(f=>fetch(f,{method:"HEAD",cache:"no-store"}).then(r=>r.ok?((r.headers.get("etag")||"").replace(/"/g,"").split("-").pop()||r.headers.get("content-length")||"?"):"?").catch(()=>"?")));
+  return sizes.includes("?")?null:sizes.join(",");
+}
+async function checkForUpdate(force){
+  if(!/^https?:$/.test(location.protocol)&&!force)return;
+  if(!force&&Date.now()-appChecked<5*60e3)return;appChecked=Date.now();
+  const fp=await appFingerprint();if(!fp)return;
+  if(appPrint==null){appPrint=fp;return}
+  if(fp!==appPrint&&!$("upd"))document.body.insertAdjacentHTML("afterbegin",'<div id="upd" class="upd">A new version is available<button id="upd_go">Reload</button></div>');
+}
+document.addEventListener("click",e=>{if(e.target.id==="upd_go")location.reload()});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUpdate()});
+checkForUpdate();setInterval(checkForUpdate,15*60e3);
