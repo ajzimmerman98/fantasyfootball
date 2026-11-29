@@ -31,6 +31,7 @@ async function remUI(){
     ctl.hidden=true;return}
   ctl.hidden=false;
   const on=!!(store.get("rem_on")&&await remSub().catch(()=>null));
+  $("rem_state").textContent=on?"· On":"· Off";
   $("rem_on").hidden=on;$("rem_test").hidden=$("rem_off").hidden=!on;
   note.textContent=Notification.permission==="denied"?"Notifications are blocked for this app. Allow them in your phone's settings, then turn reminders on.":on?"Reminders are on for this device.":"Get a notification when new rankings are out, when one of your starters is out, doubtful or on bye before kickoff, plus a weekly recap and waiver pickups on Tuesday.";
 }

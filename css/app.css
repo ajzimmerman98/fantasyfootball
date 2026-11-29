@@ -97,3 +97,14 @@ select.full{width:100%;height:44px}
 .cc{color:var(--warn);font-size:12px;font-weight:600}
 
 .stage{background:#b45309;color:#fff;font-size:13px;font-weight:600;text-align:center;padding:6px 12px;border-radius:8px;margin:0 0 10px}
+/* Lineup tab: leagues already set collapse to one line; bench and help behind a tap; locked players faded */
+details.lg.set>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:16px}
+details.lg.set>summary::-webkit-details-marker,details.bn>summary::-webkit-details-marker,details#rem>summary::-webkit-details-marker{display:none}
+details.lg.set[open]>summary{margin-bottom:8px}.okc{color:var(--good,#1a7f37);font-size:13px;font-weight:600}
+details.bn{margin-top:10px;padding-top:8px;border-top:2px solid var(--line)}
+details.bn>summary{cursor:pointer;list-style:none;font-size:13px;color:var(--accent);font-weight:600}
+details.bn>summary::after,details.lg.set>summary::after,details#rem>summary h2::after{content:" ▸";color:var(--muted)}
+details.bn[open]>summary::after,details.lg.set[open]>summary::after,details#rem[open]>summary h2::after{content:" ▾"}
+details#rem>summary{cursor:pointer;list-style:none}details#rem>summary h2{margin:0}details#rem[open]>summary h2{margin-bottom:8px}
+.slot.lk{opacity:.55}.lki{font-size:12px}
+details.help{margin:14px 0}details.help>summary{cursor:pointer;font-size:13px;color:var(--accent)}details.help small{display:block;margin-top:6px}
