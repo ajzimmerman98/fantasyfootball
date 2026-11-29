@@ -36,9 +36,9 @@ test("lineup: rankings, projected points, matchup preview, kickoff, weather and 
   assert.match(await page.$eval("#out .slot.lk", (e) => e.innerText), /🔒/);
   assert.ok(await page.$$eval("#out .slot.lk", (e) => e.some((x) => /Jameson Williams/.test(x.innerText))), "Jameson Williams (DET, in progress) is locked");
   assert.doesNotMatch(c, /Locked ·|No game this week/);
-  // One rank per player: the position rank
+  // Ranks: QBs their QB rank; RB/WR/TE their position rank and FLEX rank
   assert.match(c, /Josh Allen QB BUF .* QB1 24\.1 pts/);
-  assert.doesNotMatch(c, /WR\d+ · #\d+/);
+  assert.match(c, /Bijan Robinson RB ATL .* RB2 · FLEX \d+ /);
   assert.match(c, /🔒 3 starters already playing or done, so they stay put\./); // Jameson Williams and T.J. Hockenson (in progress), DK Metcalf (final)
   assert.match(c, /24\.1 pts/);
   assert.ok(!(await page.$("#out .tv")), "no trade value tags on the Lineup tab");
@@ -73,7 +73,7 @@ test("ESPN: a just-entered league id loads on the next build; a wrong SWID is ca
   await page.fill("#espn_ids", "1126044");
   await page.dispatchEvent("#espn_ids", "change");
   await build(page);                              // straight away, before the profile save lands
-  await page.waitForSelector("#out .card h2:has-text('Office League · ESPN')");
+  await page.waitForSelector("#out .card summary b:has-text('Office League · ESPN')", { state: "attached" });
   assert.ok(await page.$eval("#l_warn", (e) => e.hidden), "no ESPN warning");
   env.ESPN_SWID = "SOMEONE-ELSE";
   await build(page);
@@ -436,6 +436,8 @@ test("reminders card: explains what's needed when this browser can't get notific
   // Collapsed to its title until tapped
   assert.match(await text(page, "#rem"), /🔔 Reminders/);
   assert.equal(await page.$eval("#rem", (e) => e.open), false);
+  // ...and the title says why it can't be switched on here
+  assert.match(await text(page, "#rem_state"), /not available in this browser|Home Screen/);
   await page.click("#rem summary");
   assert.match(await text(page, "#rem_note"), /can't show notifications|Home Screen/);
   assert.ok(await page.$eval("#rem_ctl", (e) => e.hidden));
@@ -450,10 +452,12 @@ test("lineup: swaps paired in kickoff order with ranks, points and close calls",
     const { page, errors } = await openApp();
     await build(page);
     const c = await card(page, 0);
-    assert.match(c, /Make these swaps 🔁 Start Tetairoa McMillan · bench Omar Cooper FLEX · Sun \d+:\d+ [AP]M · (WR\d+|unranked) vs Out · 14\.2 vs 10\.5 pts/);
-    // The league with a change comes first as a full card; the one already set follows, collapsed
-    const kinds = await page.$$eval("#out > .card", (e) => e.map((x) => x.tagName + ":" + (x.querySelector("h2, summary b")?.textContent || "")));
-    assert.deepEqual(kinds, ["DIV:Sleeper League", "DETAILS:Half League"]);
+    assert.match(c, /Make these swaps 🔁 Start Tetairoa McMillan · bench Omar Cooper FLEX · Sun \d+:\d+ [AP]M · (WR\d+ · FLEX \d+|unranked) vs Out · 14\.2 vs 10\.5 pts/);
+    // The league with a change comes first, open, and says what's needed; the one already set follows, collapsed.
+    // Both can be opened and closed.
+    const kinds = await page.$$eval("#out > .card", (e) => e.map((x) => `${x.tagName}:${x.open}:${x.querySelector("summary").innerText.replace(/\s+/g, " ").trim()}`));
+    assert.match(kinds[0], /^DETAILS:true:Sleeper League 1 swap · \d+% to win/);
+    assert.match(kinds[1], /^DETAILS:true:Half League ✓ Lineup is set/); // card() opened it to read it
     assert.doesNotMatch(c, /projections favor keeping Omar Cooper/, "an injured player isn't 'kept'");
     assert.deepEqual(errors, []);
   } finally { state.injuries = {}; state.bench = []; }
