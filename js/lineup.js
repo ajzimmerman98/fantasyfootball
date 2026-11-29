@@ -36,7 +36,8 @@ function build(slots,cands,fixed={},frozen=new Set()){
   return res;
 }
 
-const rankTxt=c=>c.rp===Infinity?"--":(c.pr?c.pr+" · ":"")+"#"+c.rp;
+// One rank per player: his rank at his position (QB6, WR21), or the list rank when that's all there is
+const rankTxt=c=>c.rp===Infinity?"--":c.pr?c.pr:["QB","K","DEF"].includes(c.pos)?c.pos+c.rp:"#"+c.rp;
 const fmtKick=d=>d.toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"});
 const ptsHtml=v=>v==null?"":`<div class="pts">${v} pts</div>`;
 function render(lg,roster,cur,players,ranks,opts){
@@ -49,10 +50,12 @@ function render(lg,roster,cur,players,ranks,opts){
   const fixed={},frozen=new Set();
   if(opts.games){const cs=starters||[];slots.forEach((s,i)=>{const c=byId[cs[i]];if(c&&locked(c))fixed[i]=c});for(const c of cands)if(locked(c))frozen.add(c.id)}
   const line=build(slots,cands,fixed,frozen);
-  const gameLine=c=>{if(!opts.games)return"";const g=gm(c);if(!g)return`<div class="gm">No game this week</div>`;
-    const opp=teamKey(c.team)===g.home?`vs ${g.away}`:`@ ${g.home}`,when=g.state==="pre"?fmtKick(g.date):g.state==="in"?"Locked · in progress":"Locked · final";
-    const fl=g.state==="pre"&&g.v?.roof==="open"?wxFlags(g.wx).map(([t,k])=>`<span class="chip ${k}">${esc(t)}</span>`).join(""):"";
-    return`<div class="gm">${g.state!=="pre"?"🔒 ":""}${esc(when)} ${esc(opp)}${fl}</div>`};
+  // Kickoff and weather only for games still to come; a player whose game has started is shown faded with a 🔒
+  const gameLine=c=>{if(!opts.games)return"";const g=gm(c);if(!g||g.state!=="pre")return"";
+    const opp=teamKey(c.team)===g.home?`vs ${g.away}`:`@ ${g.home}`;
+    const fl=g.v?.roof==="open"?wxFlags(g.wx).map(([t,k])=>`<span class="chip ${k}">${esc(t)}</span>`).join(""):"";
+    return`<div class="gm">${esc(fmtKick(g.date))} ${esc(opp)}${fl}</div>`};
+  const lockCls=c=>locked(c)?" lk":"",lockIco=c=>locked(c)?`<span class="lki" title="Game started">🔒</span> `:"";
   const nw=new Set(line.filter(Boolean).map(c=>c.id)),old=new Set(realIds(starters));
   // Close calls: rank only compares within one list (QB, FLEX for RB/WR/TE, K, DEF)
   const listOf=c=>c.pos==="QB"?"QB":["RB","WR","TE"].includes(c.pos)?"FLEX":c.pos;
@@ -63,7 +66,7 @@ function render(lg,roster,cur,players,ranks,opts){
   const ptsOf=c=>{const v=pv(c);return v==null?null:+v};
   // The bench player closest behind a kept starter (within a few places on the same list), for a "Close call" note
   const rival=(c,slot)=>cands.filter(b=>!nw.has(b.id)&&!frozen.has(b.id)&&fits(slot,b.pos)&&close(c,b)&&b.rp>=c.rp).sort((x,y)=>x.rp-y.rp)[0];
-  let h=`<div class="card"><h2>${esc(lg.name)}</h2>`,mu=null;
+  let h="",mu=null;
   // Matchup preview: projected points of the suggested lineup (and your current one) vs the opponent's set lineup
   if(opts.opp&&opts.pts){const sum=a=>a.reduce((t,v)=>t+(v||0),0),my=sum(line.filter(Boolean).map(pv)),curPts=sum(realIds(starters).map(id=>opts.pts(players[id]))),them=sum(opts.opp.starters.map(id=>opts.pts(players[id])));
     if(my>0||them>0){mu={opp:opts.opp.name,my:+my.toFixed(1),them:+them.toFixed(1),win:Math.round(winProb(my,them)*100)};h+=matchupHtml(opts.opp,my,curPts,them,opts.week)}}
@@ -72,7 +75,7 @@ function render(lg,roster,cur,players,ranks,opts){
     const notes=[];if(opts.games&&!gm(c))notes.push("BYE");else if(c.rp===Infinity&&(ranks[c.pos]||(["RB","WR","TE"].includes(c.pos)&&ranks.FLEX)))notes.push(opts.games?"UNRANKED":"UNRANKED (bye?)");if(c.inj)notes.push(c.inj);
     const cc=!fixed[i]&&old.has(c.id)?rival(c,s):null,ccp=cc&&ptsOf(cc);
     const ccHtml=cc?`<div class="cc">Close call: ${esc(cc.name)} (${esc(rk(cc))}${ccp!=null?` · ${ccp} pts`:""})</div>`:"";
-    h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${notes.length?`<div class="n">${esc(notes.join(", "))}</div>`:""}${gameLine(c)}${ccHtml}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`});
+    h+=`<div class="slot${lockCls(c)}"><span class="s">${esc(s.replace("_"," "))}</span><span>${lockIco(c)}${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${notes.length?`<div class="n">${esc(notes.join(", "))}</div>`:""}${gameLine(c)}${ccHtml}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`});
   const hasL=c=>ranks[c.pos]||(["RB","WR","TE"].includes(c.pos)&&ranks.FLEX);
   const tg=c=>c.out?` (${c.inj||"out"})`:!c.pos||!hasL(c)?"":c.rp===Infinity?" (unranked)":` (${c.pr?c.pr+", ":""}#${c.rp})`;
   const byName=(a,b)=>a.name.localeCompare(b.name);
@@ -81,16 +84,19 @@ function render(lg,roster,cur,players,ranks,opts){
   h+=`<div class="swaps">`;
   const nLocked=Object.keys(fixed).length;
   if(nLocked)h+=`<div class="ok" style="margin-bottom:4px">🔒 ${nLocked} starter${nLocked>1?"s":""} already playing or done, so ${nLocked>1?"they stay":"he stays"} put.</div>`;
-  if(!starts.length&&!sits.length)h+=`<div class="ok">No changes. Your lineup already matches the rankings.</div>`;
+  if(!starts.length&&!sits.length)h+=`<div class="ok">No changes: your lineup already matches the rankings.</div>`;
   else h+=`<h3 class="swh">Make these swaps</h3>`+swapsHtml(pairSwaps(starts,sits,{slots,starters,line,gm,fits}),{rk,ptsOf,close});
   h+=`</div>`;
   const bench=cands.filter(c=>!nw.has(c.id)).sort((a,b)=>a.rp===b.rp?a.name.localeCompare(b.name):a.rp<b.rp?-1:1);
-  if(bench.length)h+=`<div class="bn"><h3>Bench</h3>`+bench.map(c=>`<div class="slot"><span class="s">BN</span><span>${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`).join("")+`</div>`;
+  if(bench.length)h+=`<details class="bn"><summary>Bench (${bench.length})</summary>`+bench.map(c=>`<div class="slot${lockCls(c)}"><span class="s">BN</span><span>${lockIco(c)}${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`).join("")+`</details>`;
   if(opts.debug)h+=debugBlock(slots,starters,line,src,players,byId);
   if(opts.collect)opts.collect.push({leagueId:lg.league_id,leagueName:lg.name,scoring:opts.scoring,rankingsPub:opts.pub,result:{matchup:mu,
     slots:slots.map((s,i)=>{const c=line[i];return c?{slot:s,name:c.name,pos:c.pos,team:c.team||"",rank:rankTxt(c),pts:pv(c)}:{slot:s,name:null}}),
     starts:starts.map(c=>c.name+tg(c)),sits:sits.map(c=>c.name+tg(c))}});
-  return h+`</div>`;
+  const needs=!!(starts.length||sits.length||line.some(x=>!x));
+  const html=needs?`<div class="card lg"><h2>${esc(lg.name)}</h2>${h}</div>`
+    :`<details class="card lg set"><summary><b>${esc(lg.name)}</b> <span class="okc">✓ Lineup is set${mu?` · ${mu.win}% to win`:""}</span></summary>${h}</details>`;
+  return{html,needs};
 }
 const CLOSE_RANKS=3; // within this many places on the same rankings list counts as a close call
 // Pair each player coming in with one going out (preferring one whose spot he can take), soonest kickoff first
@@ -150,15 +156,17 @@ async function run(force,auto){
     st.textContent=`Season ${state.season}, week ${week}. ${idx.length} league(s). ${srcLabel(source)}${source==="sleeper"?"":" rankings"} updated ${fmtTime(Math.max(...Object.values(pubs)))}.`;
     showWarn("l_warn",[...rk.map(r=>r.warn),...pj.map(r=>r&&r.warn),Object.keys(P).length?null:"Sleeper projections didn't load, so projected points and the matchup preview are missing.",...espnErrors.map(e=>`ESPN league ${e.leagueId}: ${e.error}`)]);
     // Doubtful players aren't started; the per-slot debug table shows only with ?debug in the address
-    const opts={allowDoubt:false,debug:DEBUG,collect:[]};
+    const opts={allowDoubt:false,debug:DEBUG,collect:[]},cards=[];
     leagues.forEach((lg,i)=>{
       const mine=mineAll[i],sc=scOf(lg),ranks=R[sc];
-      if(!mine){out.insertAdjacentHTML("beforeend",`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">Couldn't find your roster.</div></div>`);return}
-      if(!ranks){out.insertAdjacentHTML("beforeend",`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">No ${sc==="HALF"?"half-PPR":"PPR"} rankings available.</div></div>`);return}
+      if(!mine){cards.push({needs:true,html:`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">Couldn't find your roster.</div></div>`});return}
+      if(!ranks){cards.push({needs:true,html:`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">No ${sc==="HALF"?"half-PPR":"PPR"} rankings available.</div></div>`});return}
       const pt=P[leagueFormat(lg).sc];
       const pts=p=>{const k=p&&secOf(p.p),l=pt&&k&&pt[k];if(!l)return null;const r=lookup(l.table,p);return r==null?null:l.pts[r]??null};
-      out.insertAdjacentHTML("beforeend",render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:opponent(mine,matchups[i],rosters[i],users[i])}));
+      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:opponent(mine,matchups[i],rosters[i],users[i])}));
     });
+    // Leagues with something to change first; the ones already set follow, collapsed to one line each
+    out.insertAdjacentHTML("beforeend",[...cards.filter(c=>c.needs),...cards.filter(c=>!c.needs)].map(c=>c.html).join(""));
     if(synced())saveBuilds(+state.season,week,source,opts.collect).catch(e=>{st.textContent+=` Couldn't save: ${e.message}`});
   }catch(e){st.innerHTML=`<span class="err">${esc(e.message)}</span>`}
   $("go").disabled=false;
