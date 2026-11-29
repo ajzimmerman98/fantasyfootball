@@ -19,8 +19,9 @@ self.addEventListener("fetch", (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return; // only the app's own files
   if (!STAGING && url.href.startsWith(NESTED)) return; // the test copy's files
+  // "no-cache": always ask the site whether a file changed, so the browser's own 10-minute cache can't serve an old version
   e.respondWith(
-    fetch(req)
+    fetch(req.mode === "navigate" ? req.url : req, { cache: "no-cache" })
       .then((res) => {
         if (res.ok && (req.mode === "navigate" || SHELL.some((p) => url.pathname.endsWith(p.slice(1)) && p !== "./"))) {
           const copy = res.clone();
