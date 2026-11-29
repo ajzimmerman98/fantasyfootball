@@ -36,8 +36,8 @@ function build(slots,cands,fixed={},frozen=new Set()){
   return res;
 }
 
-// One rank per player: his rank at his position (QB6, WR21), or the list rank when that's all there is
-const rankTxt=c=>c.rp===Infinity?"--":c.pr?c.pr:["QB","K","DEF"].includes(c.pos)?c.pos+c.rp:"#"+c.rp;
+// Rank at his position (QB6, WR21) and, for RB/WR/TE, his FLEX rank too (the list that decides flex spots)
+const rankTxt=c=>c.rp===Infinity?"--":["QB","K","DEF"].includes(c.pos)?c.pos+c.rp:(c.pr?c.pr+" · ":"")+"FLEX "+c.rp;
 const fmtKick=d=>d.toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"});
 const ptsHtml=v=>v==null?"":`<div class="pts">${v} pts</div>`;
 function render(lg,roster,cur,players,ranks,opts){
@@ -94,8 +94,9 @@ function render(lg,roster,cur,players,ranks,opts){
     slots:slots.map((s,i)=>{const c=line[i];return c?{slot:s,name:c.name,pos:c.pos,team:c.team||"",rank:rankTxt(c),pts:pv(c)}:{slot:s,name:null}}),
     starts:starts.map(c=>c.name+tg(c)),sits:sits.map(c=>c.name+tg(c))}});
   const needs=!!(starts.length||sits.length||line.some(x=>!x));
-  const html=needs?`<div class="card lg"><h2>${esc(lg.name)}</h2>${h}</div>`
-    :`<details class="card lg set"><summary><b>${esc(lg.name)}</b> <span class="okc">✓ Lineup is set${mu?` · ${mu.win}% to win`:""}</span></summary>${h}</details>`;
+  const nSw=Math.max(starts.length,sits.length),win=mu?` · ${mu.win}% to win`:"";
+  const tag=needs?`<span class="ndc">${nSw?`${nSw} swap${nSw>1?"s":""}`:"Empty spot"}${win}</span>`:`<span class="okc">✓ Lineup is set${win}</span>`;
+  const html=`<details class="card lg${needs?" need":" set"}"${needs?" open":""}><summary><b>${esc(lg.name)}</b> ${tag}</summary>${h}</details>`;
   return{html,needs};
 }
 const CLOSE_RANKS=3; // within this many places on the same rankings list counts as a close call

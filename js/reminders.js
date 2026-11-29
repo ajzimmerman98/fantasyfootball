@@ -28,10 +28,11 @@ async function remUI(){
   const note=$("rem_note"),ctl=$("rem_ctl");
   if(!pushOK()||(isIOS()&&!isStandalone())){
     note.textContent=isIOS()?"Get notified when new rankings are out and when a starter is out or on bye. On iPhone, add the app to your Home Screen (Share, then Add to Home Screen), open it from there, and turn reminders on here.":"This browser can't show notifications.";
+    $("rem_state").textContent=isIOS()?"· add the app to your Home Screen first":"· not available in this browser";
     ctl.hidden=true;return}
   ctl.hidden=false;
   const on=!!(store.get("rem_on")&&await remSub().catch(()=>null));
-  $("rem_state").textContent=on?"· On":"· Off";
+  $("rem_state").textContent=on?"· On (tap to change)":"· Off (tap to turn on)";
   $("rem_on").hidden=on;$("rem_test").hidden=$("rem_off").hidden=!on;
   note.textContent=Notification.permission==="denied"?"Notifications are blocked for this app. Allow them in your phone's settings, then turn reminders on.":on?"Reminders are on for this device.":"Get a notification when new rankings are out, when one of your starters is out, doubtful or on bye before kickoff, plus a weekly recap and waiver pickups on Tuesday.";
 }
