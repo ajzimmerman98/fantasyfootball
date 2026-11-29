@@ -11,28 +11,143 @@ const build = async (page, source = "boone") => {
   await page.click("#go");
   await page.waitForFunction(() => / updated |err/.test(document.getElementById("status").innerHTML), null, { timeout: 30000 });
 };
-const card = (page, i) => text(page, `#out .card:nth-of-type(${i + 1})`);
+// The i-th league card, read with everything opened up (leagues already set and benches are collapsed)
+const card = async (page, i) => {
+  await page.$$eval("#out details", (ds) => ds.forEach((d) => { d.open = true; }));
+  const els = await page.$$("#out > .card");
+  return (await els[i].innerText()).replace(/\s+/g, " ").trim();
+};
 
 test("lineup: rankings, projected points, matchup preview, kickoff, weather and locked players", async () => {
   const { page, errors } = await openApp();
   await build(page);
   assert.match(await text(page, "#status"), /Season 2026, week 8\. 2 league\(s\)\. Justin Boone's rankings updated/);
+  // Both leagues are already set: collapsed to one line each, with the chance to win
+  assert.equal(await page.$$eval("#out > details.lg.set:not([open])", (e) => e.length), 2);
+  assert.match(await text(page, "#out > .card summary"), /^Sleeper League ✓ Lineup is set · \d+% to win/);
+  // Summary bar: everything is set, so no buttons to jump to
+  assert.match(await text(page, "#out .sumbar"), /^All 2 lineups are set$/);
+  // Each league links to itself in Sleeper
+  assert.equal(await page.$eval("#out .card a.openl", (a) => a.href), "https://sleeper.com/leagues/L1");
   const c = await card(page, 0);
   assert.match(c, /Week 8 vs Rival FC \d+% to win/);
   assert.match(c, /Projected: you [\d.]+ · them [\d.]+/);
   assert.match(c, /score 12\.5–8\.1/);
-  assert.match(c, /Josh Allen QB BUF TV \d+.*@ MIA ?Very windy/);   // outdoor game, 22 mph forecast
+  assert.match(c, /Josh Allen QB BUF Sun .*@ MIA ?Very windy/);   // outdoor game, 22 mph forecast
   assert.match(c, /Bijan Robinson RB ATL.*vs NYJ/);               // ATL has a roof: no weather flags
   assert.doesNotMatch(c, /Bijan Robinson RB ATL[^|]*Windy/);
-  assert.match(c, /🔒 Locked · in progress vs MIN/);              // Jameson Williams, DET game under way
+  // Players whose game has started are faded with a 🔒, and no kickoff line
+  assert.match(await page.$eval("#out .slot.lk", (e) => e.innerText), /🔒/);
+  assert.ok(await page.$$eval("#out .slot.lk", (e) => e.some((x) => /Jameson Williams/.test(x.innerText))), "Jameson Williams (DET, in progress) is locked");
+  assert.doesNotMatch(c, /Locked ·|No game this week/);
+  // Ranks: QBs their QB rank; RB/WR/TE their position rank and FLEX rank
+  assert.match(c, /Josh Allen QB BUF .* QB1 24\.1 pts/);
+  assert.match(c, /Bijan Robinson RB ATL .* RB2 · FLEX \d+ /);
   assert.match(c, /🔒 3 starters already playing or done, so they stay put\./); // Jameson Williams and T.J. Hockenson (in progress), DK Metcalf (final)
   assert.match(c, /24\.1 pts/);
-  assert.match(c, /Breece Hall RB NYJ TV \d+ UNRANKED Sun/);        // has a game, so not "bye?"                                    // Sleeper projection for Josh Allen
+  assert.ok(!(await page.$("#out .tv")), "no trade value tags on the Lineup tab");
+  assert.match(c, /Breece Hall RB NYJ UNRANKED Sun/);        // has a game, so not "bye?"                                    // Sleeper projection for Josh Allen
   // Locked players aren't moved: Germie Bernard (PIT, final) stays on the bench, Metcalf (PIT) stays in
   assert.doesNotMatch(c, /Start Germie Bernard/);
   assert.doesNotMatch(c, /bench DK Metcalf/);
   assert.match(await card(page, 1), /Half League/);
   assert.deepEqual(errors, []);
+});
+
+test("lineup: empty spot suggests a free agent; summary bar jumps to leagues that need changes", async () => {
+  state.injuries = { "7": "Out" }; // Josh Allen is out: Drake Maye replaces him in L1; L2 has no other QB
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    assert.match(await text(page, "#out .sumbar"), /^2 of 2 leagues need changes · 0 set Sleeper League · 1 swap Half League · 1 empty spot$/);
+    // The empty QB spot in L2: the best-ranked QB on no roster in that league, whose game hasn't started
+    const half = await card(page, 1);
+    assert.match(half, /QB Nobody eligible ➕ Pick up (.+) QB (BUF|MIA|NYJ|ATL|SEA|KC|JAX|CAR|NE|LV) Sun .*QB\d+/);
+    assert.doesNotMatch(half, /Pick up (Josh Allen|Drake Maye)/); // out, or on a roster in this league
+    // Jump buttons open the league
+    await page.$$eval("#out details.lg", (ds) => ds.forEach((d) => { d.open = false; }));
+    await page.click("#out .sumbar button.jump:has-text('Half League')");
+    assert.equal(await page.$eval("#out details.lg:has(summary b:text-is('Half League'))", (d) => d.open), true);
+    assert.deepEqual(errors, []);
+  } finally { state.injuries = {}; }
+});
+
+test("new version banner: shown when the app's files change while it's open", async () => {
+  const { page, errors } = await openApp();
+  const shown = await page.evaluate(async () => {
+    let size = 100;
+    window.fetch = async () => new Response("", { headers: { etag: `"6b0b9794-${size}"` } });
+    await checkForUpdate(true);            // first look: remembers the current files
+    const before = !!document.getElementById("upd");
+    await checkForUpdate(true);            // unchanged
+    const same = !!document.getElementById("upd");
+    size = 101;                            // a file changed
+    await checkForUpdate(true);
+    return [before, same, document.getElementById("upd")?.innerText];
+  });
+  assert.deepEqual(shown.slice(0, 2), [false, false]);
+  assert.match(shown[2], /A new version is available\s*Reload/);
+  assert.deepEqual(errors, []);
+});
+
+test("guillotine: chop line on the Lineup tab, chop odds, just-chopped free agents; hidden once you're chopped", async () => {
+  state.guillotine = "alive";
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    assert.match(await text(page, "#status"), /3 league\(s\)/);
+    const chop = await card(page, 2);
+    assert.match(chop, /^Chop League .*\d+% chop risk/);
+    assert.match(chop, /🪓 Week 8 · 3 teams left \d+% chop risk Projected: you [\d.]+ \(\d(st|nd|rd) of 3\) · lowest: (rival|underdog) [\d.]+/);
+    assert.doesNotMatch(chop, /Week 8 vs/);              // no head-to-head opponent
+    assert.doesNotMatch(chop, /gone/);                   // the chopped team isn't counted
+    // Power Rankings: chopped team left out; chop odds instead of playoff odds
+    await page.click("#tb_power");
+    await page.selectOption("#pw_src", "wk:sleeper");
+    await page.click("#pw_go");
+    await page.waitForSelector("#pw_ui:not([hidden])", { timeout: 30000 });
+    await page.selectOption("#pw_league", "2");
+    await page.waitForFunction(() => /Chop odds/.test(document.getElementById("po_out").textContent) && /teams left/.test(document.getElementById("po_out").textContent), null, { timeout: 30000 });
+    const po = await text(page, "#po_out");
+    assert.match(po, /Week 8: 3 of 4 teams left/);
+    assert.match(po, /aj \(you\) (\d+%|<1%|>99%)/);
+    assert.doesNotMatch(po, /gone/);
+    assert.doesNotMatch(await text(page, "#pw_out"), /gone/);
+    // Free Agents: last week's chopped players are flagged
+    await page.click("#tb_fa");
+    await page.selectOption("#fa_src", "ecr:week");
+    await page.click("#fa_go");
+    await page.waitForSelector("#fa_ui:not([hidden])", { timeout: 30000 });
+    await page.selectOption("#fa_league", "2");
+    await page.selectOption("#fa_pos", "WR");
+    await page.waitForFunction(() => /Just chopped/.test(document.getElementById("fa_out").textContent), null, { timeout: 30000 });
+    assert.match(await text(page, "#fa_out"), /DK Metcalf WR PIT .*🪓 Just chopped \(week 7\)/);
+    assert.deepEqual(errors, []);
+  } finally { state.guillotine = null; }
+  // Chopped: the league is gone from every tab
+  state.guillotine = "chopped";
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    assert.match(await text(page, "#status"), /2 league\(s\)/);
+    assert.doesNotMatch(await text(page, "#out"), /Chop League/);
+    await page.click("#tb_trade");
+    await page.click("#tr_go");
+    await page.waitForSelector("#tr_ui:not([hidden])", { timeout: 30000 });
+    assert.doesNotMatch(await text(page, "#tr_league"), /Chop League/);
+    assert.deepEqual(errors, []);
+  } finally { state.guillotine = null; }
+});
+
+test("dynasty: taxi squad and injured reserve shown on the lineup card", async () => {
+  state.taxi = true;
+  try {
+    const { page, errors } = await openApp();
+    await build(page);
+    const c = await card(page, 0);
+    assert.match(c, /Taxi squad \(1\) TAXI Tetairoa McMillan WR CAR/);
+    assert.deepEqual(errors, []);
+  } finally { state.taxi = false; }
 });
 
 test("lineup: every rankings source builds; saved lineups are kept per source", async () => {
@@ -58,7 +173,7 @@ test("ESPN: a just-entered league id loads on the next build; a wrong SWID is ca
   await page.fill("#espn_ids", "1126044");
   await page.dispatchEvent("#espn_ids", "change");
   await build(page);                              // straight away, before the profile save lands
-  await page.waitForSelector("#out .card h2:has-text('Office League · ESPN')");
+  await page.waitForSelector("#out .card summary b:has-text('Office League · ESPN')", { state: "attached" });
   assert.ok(await page.$eval("#l_warn", (e) => e.hidden), "no ESPN warning");
   env.ESPN_SWID = "SOMEONE-ELSE";
   await build(page);
@@ -109,6 +224,7 @@ test("free agents: rostered players excluded; trending adds; trade value trends"
   for (const rostered of ["Jaxon Smith-Njigba", "Kenneth Walker", "Parker Washington", "Bijan Robinson"]) assert.ok(!out.includes(rostered), rostered);
   assert.match(out, /Over your starter/);
   await page.selectOption("#fa_src", "tvboone:ros");
+  await page.click("#fa_go");
   await page.waitForFunction(() => /Ranked by Justin Boone's trade value/.test(document.getElementById("fa_status").textContent), null, { timeout: 30000 });
   // The status line is set just before the list is drawn
   await page.waitForFunction(() => /Value \d+/.test(document.getElementById("fa_out").textContent), null, { timeout: 30000 });
@@ -418,7 +534,12 @@ test("playoff odds card on the Power Rankings tab", async () => {
 
 test("reminders card: explains what's needed when this browser can't get notifications", async () => {
   const { page, errors } = await openApp();
+  // Collapsed to its title until tapped
   assert.match(await text(page, "#rem"), /🔔 Reminders/);
+  assert.equal(await page.$eval("#rem", (e) => e.open), false);
+  // ...and the title says why it can't be switched on here
+  assert.match(await text(page, "#rem_state"), /not available in this browser|Home Screen/);
+  await page.click("#rem summary");
   assert.match(await text(page, "#rem_note"), /can't show notifications|Home Screen/);
   assert.ok(await page.$eval("#rem_ctl", (e) => e.hidden));
   assert.deepEqual(errors, []);
@@ -432,7 +553,12 @@ test("lineup: swaps paired in kickoff order with ranks, points and close calls",
     const { page, errors } = await openApp();
     await build(page);
     const c = await card(page, 0);
-    assert.match(c, /Make these swaps 🔁 Start Tetairoa McMillan · bench Omar Cooper FLEX · Sun \d+:\d+ [AP]M · (WR\d+ · #\d+|unranked) vs Out · 14\.2 vs 10\.5 pts/);
+    assert.match(c, /Make these swaps 🔁 Start Tetairoa McMillan · bench Omar Cooper FLEX · Sun \d+:\d+ [AP]M · (WR\d+ · FLEX \d+|unranked) vs Out · 14\.2 vs 10\.5 pts/);
+    // The league with a change comes first, open, and says what's needed; the one already set follows, collapsed.
+    // Both can be opened and closed.
+    const kinds = await page.$$eval("#out > .card", (e) => e.map((x) => `${x.tagName}:${x.open}:${x.querySelector("summary").innerText.replace(/\s+/g, " ").trim()}`));
+    assert.match(kinds[0], /^DETAILS:true:Sleeper League 1 swap · \d+% to win/);
+    assert.match(kinds[1], /^DETAILS:true:Half League ✓ Lineup is set/); // card() opened it to read it
     assert.doesNotMatch(c, /projections favor keeping Omar Cooper/, "an injured player isn't 'kept'");
     assert.deepEqual(errors, []);
   } finally { state.injuries = {}; state.bench = []; }

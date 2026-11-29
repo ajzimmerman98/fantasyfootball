@@ -64,8 +64,9 @@ function pwValuer(lg){
 function pwScores(i){
   const {sl}=PW,lg=sl.leagues[i],v=pwValuer(lg),wk=isWeekly(PW.src),slots=(lg.roster_positions||[]).filter(s=>!NON.has(s)&&(wk||s!=="K"&&s!=="DEF"));
   const val={},pos={};
-  for(const r of sl.rosters[i])for(const id of r.players||[]){const p=sl.players[id];if(!p)continue;pos[id]=p.p;val[id]=v(p,id)??0}
-  return sl.rosters[i].map(r=>{
+  const rs=aliveRosters(sl.rosters[i]); // guillotine: chopped teams aren't ranked
+  for(const r of rs)for(const id of r.players||[]){const p=sl.players[id];if(!p)continue;pos[id]=p.p;val[id]=v(p,id)??0}
+  return rs.map(r=>{
     const ids=activeIds(r),used=new Set(),starters=lineupStrength(ids,slots,val,pos,used);
     const bench=ids.filter(id=>!used.has(id)&&val[id]>0).sort((a,b)=>val[b]-val[a]);
     if(wk)return{r,starters:Math.round(starters*10)/10,depth:0,total:Math.round(starters*10)/10,lineup:[...used],bench:[],val};
@@ -122,7 +123,23 @@ function simulateSeason({teams,weeks,nPO,median=false,sims=10000,rng=Math.random
     what:{win:what.win[1]?what.win[0]/what.win[1]:null,lose:what.lose[1]?what.lose[0]/what.lose[1]:null}};
 }
 const PO_SHRINK=6,PO_UNC=7; // pull toward average (games' worth); strength uncertainty (points per game)
+// Guillotine: each team's chance of the lowest score this week (projected best lineups, same spread as the Lineup tab)
+async function poGuillotine(i){
+  const {sl}=PW,lg=sl.leagues[i],cur=+sl.week||1,rosters=aliveRosters(sl.rosters[i]);
+  const res=await rankLists("sleeper","week",sl.state.season,cur,leagueFormat(lg).sc).catch(()=>null),T={};
+  if(res)LISTS.forEach(([k],n)=>{const r=res[n];if(r&&r.ps&&r.ps.length)T[k]={table:parseList(listText(r.ps),k),pts:Object.fromEntries(r.ps.map(p=>[p.r,p.pts]))}});
+  if(!Object.keys(T).length)return{guillotine:true,noProj:true};
+  const pts=p=>{const k=p&&secOf(p.p),l=k&&T[k];if(!l||OUT.has(p.i))return 0;const r=lookup(l.table,p);return r==null?0:l.pts[r]||0};
+  const slots=(lg.roster_positions||[]).filter(x=>!NON.has(x));
+  const teams=rosters.map(r=>{const ids=activeIds(r),val={},pos={};for(const id of ids){const p=sl.players[id];if(p){pos[id]=p.p;val[id]=pts(p)}}
+    return{id:r.roster_id,owner:r.owner_id,proj:lineupStrength(ids,slots,val,pos)}});
+  const N=10000,low=teams.map(()=>0),sd=t=>Math.max(10,0.22*t.proj);
+  const g=()=>{let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)};
+  for(let s=0;s<N;s++){let k=-1,min=Infinity;teams.forEach((t,j)=>{const x=t.proj+sd(t)*g();if(x<min){min=x;k=j}});low[k]++}
+  return{guillotine:true,teams:teams.map((t,j)=>({...t,risk:low[j]/N})),total:sl.rosters[i].length,week:cur};
+}
 async function poCompute(i){
+  if(isGuillotine(PW.sl.leagues[i]))return poGuillotine(i);
   const {sl}=PW,lg=sl.leagues[i],s=lg.settings||{},last=(+s.playoff_week_start||15)-1,cur=+sl.week||1,rosters=sl.rosters[i];
   if(cur>last)return{over:true};
   const weeksN=[];for(let w=cur;w<=last;w++)weeksN.push(w);
@@ -162,6 +179,14 @@ async function poShow(i){
   if(!PW.odds[lg.league_id]){el.innerHTML=card('<div class="ok">Simulating the rest of the season…</div>');PW.odds[lg.league_id]=poCompute(i)}
   let o;try{o=await PW.odds[lg.league_id]}catch(e){delete PW.odds[lg.league_id];el.innerHTML=card(`<div class="ok err">Couldn't work out playoff odds: ${esc(e.message)}</div>`);return}
   if(+$("pw_league").value!==i)return;
+  if(o.guillotine){const head=`<div class="card hcard po"><h2>🪓 Chop odds</h2>`;
+    if(o.noProj){el.innerHTML=head+'<div class="ok">Sleeper projections aren\'t available, so chop odds can\'t be worked out.</div></div>';return}
+    const nm=Object.fromEntries((PW.users[lg.league_id]||[]).map(u=>[u.user_id,u.metadata?.team_name||u.display_name||"Team"]));
+    const pcG=x=>x>=0.995?">99%":x>0&&x<0.005?"<1%":Math.round(x*100)+"%";
+    el.innerHTML=head+`<div class="ok" style="margin-bottom:6px">Week ${o.week}: ${o.teams.length} of ${o.total} teams left. Each team's chance of the week's lowest score, by its best lineup's projected points (10,000 simulations).</div>`+
+      o.teams.slice().sort((a,b)=>b.risk-a.risk).map(t=>{const mine=t.owner===sl.userId;
+        return`<div class="hrow${mine?" me":""}"><span>${esc(nm[t.owner]||`Team ${t.id}`)}${mine?" (you)":""}</span><b>${pcG(t.risk)}</b><div class="m">projected ${t.proj.toFixed(1)} pts</div><span class="bar2"><i style="width:${Math.round(t.risk*100)}%"></i></span></div>`}).join("")+`</div>`;
+    return}
   if(o.over){el.innerHTML=card('<div class="ok">The regular season is over, so there are no playoff odds to work out.</div>');return}
   if(o.noSchedule){el.innerHTML=card('<div class="ok">Sleeper hasn\'t published the rest of this league\'s schedule.</div>');return}
   const names=Object.fromEntries((PW.users[lg.league_id]||[]).map(u=>[u.user_id,u.metadata?.team_name||u.display_name||"Team"]));
