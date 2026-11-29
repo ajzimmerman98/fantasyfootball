@@ -22,6 +22,9 @@ const BAD = { Out: "out", Doubtful: "doubtful", IR: "on IR", PUP: "on PUP", Sus:
 const TEAM_FIX = { WSH: "WAS", JAC: "JAX", LA: "LAR" };
 const FLEX = { FLEX: ["RB", "WR", "TE"], WRRB_FLEX: ["WR", "RB"], REC_FLEX: ["WR", "TE"], SUPER_FLEX: ["QB", "RB", "WR", "TE"] };
 const fits = (slot, pos) => (FLEX[slot] ? FLEX[slot].includes(pos) : slot === pos);
+// Guillotine leagues (type 3): a chopped team's roster stays, empty, with settings.eliminated = the week it went
+const isGuillotine = (lg) => +(lg.settings || {}).type === 3;
+const choppedIn = (r) => +((r && r.settings) || {}).eliminated || 0;
 const scoringOf = (lg) => { const rec = +(lg.scoring_settings || {}).rec || 0; return rec >= 0.75 ? "PPR" : rec >= 0.25 ? "HALF" : "STD"; };
 // Sleeper reads are shared within one run (the lineup check, recap and waiver tips all need a league's rosters), since
 // every outside request counts toward the Worker's per-run limit.
@@ -59,7 +62,7 @@ export async function lineupProblems(username, { season, week, players, games, m
     if (budget.left() < 2 + RESERVE) break; // the rest is checked next hour, still well before kickoff
     const [rosters, ms] = await Promise.all([sj(`/league/${lg.league_id}/rosters`), sj(`/league/${lg.league_id}/matchups/${week}`)]);
     const mine = (rosters || []).find((r) => r.owner_id === u.user_id), m = mine && (ms || []).find((x) => x.roster_id === mine.roster_id);
-    if (!m) continue; // no game this week in this league
+    if (!m || choppedIn(mine)) continue; // no game this week in this league, or chopped from it
     const slots = (lg.roster_positions || []).filter((s) => !["BN", "IR", "TAXI"].includes(s)), sc = scoringOf(lg);
     const starters = m.starters || [], away = new Set([...starters, ...(mine.reserve || []), ...(mine.taxi || [])]);
     // Healthy bench players whose game hasn't started, best projection first: each can fill one problem spot
@@ -121,7 +124,7 @@ export async function waiverTips(username, { season, players, ros, muted = new S
     if (!lists) continue;
     if (budget.left() < 1 + RESERVE) return null;
     const rosters = await sj(`/league/${lg.league_id}/rosters`), mine = (rosters || []).find((r) => r.owner_id === u.user_id);
-    if (!mine) continue;
+    if (!mine || choppedIn(mine)) continue;
     const taken = new Set(rosters.flatMap((r) => r.players || []));
     const slots = (lg.roster_positions || []).filter((s) => !["BN", "IR", "TAXI"].includes(s));
     const elig = new Set(slots.flatMap((s) => FLEX[s] || [s]));
@@ -202,6 +205,19 @@ export async function weeklyRecap(db, username, { season, w, players, sims = 200
     const mine = (rosters || []).find((r) => r.owner_id === u.user_id), m = mine && (ms || []).find((x) => x.roster_id === mine.roster_id);
     const opp = m && m.matchup_id != null && ms.find((x) => x.matchup_id === m.matchup_id && x.roster_id !== m.roster_id);
     done.push(lg.league_id);
+    if (isGuillotine(lg) && m && mine) {
+      const gone = choppedIn(mine);
+      if (gone && gone < w) continue; // chopped in an earlier week: nothing to say
+      // Every team still alive going into week w, by its score that week
+      const alive = (rosters || []).filter((r) => !choppedIn(r) || choppedIn(r) >= w).map((r) => ({ r, pts: +((ms || []).find((x) => x.roster_id === r.roster_id) || {}).points || 0 }))
+        .sort((x, y) => y.pts - x.pts);
+      const a = +m.points || 0, place = alive.findIndex((x) => x.r.roster_id === mine.roster_id) + 1, low = alive[alive.length - 1];
+      const left = (rosters || []).filter((r) => !choppedIn(r)).length;
+      out.push({ league: lg.name, res: gone === w ? "L" : "W", a, b: low ? low.pts : 0, playoffs: false, guillotine: true,
+        text: gone === w ? `${lg.name}: chopped in week ${w} with ${a.toFixed(1)}, lowest of ${alive.length}`
+          : `${lg.name}: survived week ${w} with ${a.toFixed(1)} (${place} of ${alive.length}, ${(a - (low ? low.pts : 0)).toFixed(1)} above the chop) · ${left} left` });
+      continue;
+    }
     if (!m || !opp) continue; // no game this week (bye, or out of the playoffs)
     const a = +m.points || 0, b = +opp.points || 0, res = a > b ? "W" : a < b ? "L" : "T";
     const oppRoster = rosters.find((r) => r.roster_id === opp.roster_id), oppUser = (users || []).find((x) => oppRoster && x.user_id === oppRoster.owner_id);
@@ -323,7 +339,8 @@ async function reminders(env, { season, week, newBoone, now, budget, only }) {
             if (!r.complete) { await store.setSetting(db, bufKey, JSON.stringify({ done: [...buf.done, ...r.done], lines })); result.deferred.push("recap"); continue; }
             if (lines.length) {
               const n = (x) => lines.filter((l) => l.res === x).length, one = lines[0];
-              const title = lines.length === 1 ? `Week ${w}: you ${one.res === "W" ? "won" : one.res === "L" ? "lost" : "tied"} ${one.a.toFixed(1)}–${one.b.toFixed(1)}` : `Week ${w} recap: ${n("W")}-${n("L")}${n("T") ? "-" + n("T") : ""}`;
+              const title = lines.length === 1 && one.guillotine ? `Week ${w}: you ${one.res === "W" ? "survived the chop" : "were chopped"} (${one.a.toFixed(1)})`
+                : lines.length === 1 ? `Week ${w}: you ${one.res === "W" ? "won" : one.res === "L" ? "lost" : "tied"} ${one.a.toFixed(1)}–${one.b.toFixed(1)}` : `Week ${w} recap: ${n("W")}-${n("L")}${n("T") ? "-" + n("T") : ""}`;
               if ((await send(s, { title, body: lines.map((x) => x.text).join("\n"), url: "./#power", tag: `recap-${w}` })) !== "ok") continue;
             }
             await store.markSent(db, s.endpoint, [`recap|${day}`]);

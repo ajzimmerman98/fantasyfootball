@@ -227,3 +227,21 @@ test("scheduled runs: refresh every third hour, reminders within the request bud
     assert.equal(st.runs[3].week, 9);
   } finally { state.finalWeeks = []; }
 });
+
+test("guillotine recap: survived (with the margin over the chop), and nothing once chopped", async () => {
+  const { weeklyRecap } = await import("../worker/src/reminders.js");
+  const env = newEnv();
+  await db.ensureSchema(env.DB);
+  state.guillotine = "alive";
+  try {
+    const r = await weeklyRecap(env.DB, "aj", { season: "2026", w: 7, players: {} });
+    const g = r.lines.find((x) => x.guillotine);
+    assert.equal(g.text, "Chop League: survived week 7 with 51.0 (3 of 4, 11.0 above the chop) · 3 left");
+    assert.equal(g.res, "W");
+  } finally { state.guillotine = null; }
+  state.guillotine = "chopped";
+  try {
+    const r = await weeklyRecap(env.DB, "aj", { season: "2026", w: 7, players: {} });
+    assert.ok(!r.lines.some((x) => x.guillotine), "chopped in week 6: no line for week 7");
+  } finally { state.guillotine = null; }
+});

@@ -89,6 +89,10 @@ function render(lg,roster,cur,players,ranks,opts){
   // Matchup preview: projected points of the suggested lineup (and your current one) vs the opponent's set lineup
   if(opts.opp&&opts.pts){const sum=a=>a.reduce((t,v)=>t+(v||0),0),my=sum(line.filter(Boolean).map(pv)),curPts=sum(realIds(starters).map(id=>opts.pts(players[id]))),them=sum(opts.opp.starters.map(id=>opts.pts(players[id])));
     if(my>0||them>0){mu={opp:opts.opp.name,my:+my.toFixed(1),them:+them.toFixed(1),win:Math.round(winProb(my,them)*100)};h+=matchupHtml(opts.opp,my,curPts,them,opts.week)}}
+  // Guillotine: no opponent; where your suggested lineup stands against the chop line (every team left)
+  if(opts.chop&&opts.pts){const sum=a=>a.reduce((t,v)=>t+(v||0),0),my=sum(line.filter(Boolean).map(pv));
+    const others=opts.chop.teams.map(t=>({...t,proj:sum(t.starters.map(id=>opts.pts(players[id])))}));
+    if(my>0||others.some(t=>t.proj>0)){const c=chopOdds({proj:my,pts:opts.chop.myPoints},others);mu={chop:true,my:+my.toFixed(1),risk:Math.round(c.risk*100),left:others.length+1};h+=chopHtml(c,opts.week)}}
   slots.forEach((s,i)=>{const c=line[i];
     if(!c){const f=freeAgentFor(s);
       h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>Nobody eligible${f?`<div class="fas">➕ Pick up ${esc(f.n)} <span class="r">${esc(f.pos)} ${esc(f.t||"FA")}</span>${f.kick?`<div class="gm">${esc(f.kick)}</div>`:""}</div>`:""}</span><span class="r">${f?esc(f.rank):""}${f?ptsHtml(f.pts):""}</span></div>`;return}
@@ -110,14 +114,19 @@ function render(lg,roster,cur,players,ranks,opts){
   h+=`<a class="openl" href="${esc(link)}" target="_blank" rel="noopener">Open in ${espn?"ESPN":"Sleeper"} ↗</a>`;
   h+=`</div>`;
   const bench=cands.filter(c=>!nw.has(c.id)).sort((a,b)=>a.rp===b.rp?a.name.localeCompare(b.name):a.rp<b.rp?-1:1);
-  if(bench.length)h+=`<details class="bn"><summary>Bench (${bench.length})</summary>`+bench.map(c=>`<div class="slot${lockCls(c)}"><span class="s">BN</span><span>${lockIco(c)}${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`).join("")+`</details>`;
+  const row=(c,tag)=>`<div class="slot${lockCls(c)}"><span class="s">${tag}</span><span>${lockIco(c)}${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`;
+  if(bench.length)h+=`<details class="bn"><summary>Bench (${bench.length})</summary>`+bench.map(c=>row(c,"BN")).join("")+`</details>`;
+  // Taxi squad (dynasty) and IR: can't start, but worth seeing; ranked like everyone else
+  const held=(ids,tag,label)=>{const cs=candidates({players:ids},[],players,ranks,opts.allowDoubt).sort((a,b)=>a.rp===b.rp?a.name.localeCompare(b.name):a.rp<b.rp?-1:1);
+    return cs.length?`<details class="bn"><summary>${label} (${cs.length})</summary>`+cs.map(c=>row(c,tag)).join("")+`</details>`:""};
+  h+=held(roster.taxi||[],"TAXI","Taxi squad")+held(roster.reserve||[],"IR","Injured reserve");
   if(opts.debug)h+=debugBlock(slots,starters,line,src,players,byId);
   if(opts.collect)opts.collect.push({leagueId:lg.league_id,leagueName:lg.name,scoring:opts.scoring,rankingsPub:opts.pub,result:{matchup:mu,
     slots:slots.map((s,i)=>{const c=line[i];return c?{slot:s,name:c.name,pos:c.pos,team:c.team||"",rank:rankTxt(c),pts:pv(c)}:{slot:s,name:null}}),
     starts:starts.map(c=>c.name+tg(c)),sits:sits.map(c=>c.name+tg(c))}});
   const needs=!!(starts.length||sits.length||line.some(x=>!x));
   // Swaps = players coming in; a starter benched with nobody to replace him leaves an empty spot instead
-  const nSw=starts.length,empty=line.filter(x=>!x).length,win=mu?` · ${mu.win}% to win`:"";
+  const nSw=starts.length,empty=line.filter(x=>!x).length,win=!mu?"":mu.chop?` · ${mu.risk}% chop risk`:` · ${mu.win}% to win`;
   const what=[nSw?`${nSw} swap${nSw>1?"s":""}`:"",empty?`${empty} empty spot${empty>1?"s":""}`:""].filter(Boolean).join(", ");
   const tag=needs?`<span class="ndc">${esc(what)}${win}</span>`:`<span class="okc">✓ Lineup is set${win}</span>`;
   const html=`<details class="card lg${needs?" need":" set"}" id="lg-${esc(String(lg.league_id).replace(/[^\w-]/g,"_"))}"${needs?" open":""}><summary><b>${esc(lg.name)}</b> ${tag}</summary>${h}</details>`;
@@ -189,7 +198,7 @@ async function run(force,auto){
       if(!ranks){cards.push({needs:true,html:`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">No ${sc==="HALF"?"half-PPR":"PPR"} rankings available.</div></div>`});return}
       const pt=P[leagueFormat(lg).sc];
       const pts=p=>{const k=p&&secOf(p.p),l=pt&&k&&pt[k];if(!l)return null;const r=lookup(l.table,p);return r==null?null:l.pts[r]??null};
-      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:opponent(mine,matchups[i],rosters[i],users[i]),
+      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:isGuillotine(lg)?null:opponent(mine,matchups[i],rosters[i],users[i]),chop:isGuillotine(lg)?chopTeams(mine,matchups[i],rosters[i],users[i]):null,
         lists:RAW[sc],rostered:rosters[i].flatMap(r=>r.players||[])}));
     });
     // A summary bar, then leagues with something to change first; the ones already set follow, collapsed
@@ -206,6 +215,13 @@ function summaryBar(cards){
     (need.length?`<div class="jumps">${need.map(c=>`<button class="jump" data-jump="${esc(c.id)}">${esc(c.name)} · ${esc(what(c))}</button>`).join("")}</div>`:"")+`</div>`;
 }
 $("out").addEventListener("click",e=>{const id=e.target.closest("[data-jump]")?.dataset.jump;if(!id)return;const el=document.getElementById(id);if(el){el.open=true;el.scrollIntoView({behavior:"smooth",block:"start"})}});
+// Guillotine: every other team still alive, with its set lineup and live points (plus yours)
+function chopTeams(mine,mm,rosters,users){
+  const by=Object.fromEntries((Array.isArray(mm)?mm:[]).map(x=>[x.roster_id,x])),nm=Object.fromEntries((users||[]).map(u=>[u.user_id,u.metadata?.team_name||u.display_name]));
+  const teams=aliveRosters(rosters).filter(r=>r.roster_id!==mine.roster_id).map(r=>{const m=by[r.roster_id];
+    return{name:nm[r.owner_id]||`Team ${r.roster_id}`,starters:realIds(m&&Array.isArray(m.starters)&&m.starters.length?m.starters:r.starters),pts:+(m&&m.points)||0}});
+  return{teams,myPoints:+(by[mine.roster_id]&&by[mine.roster_id].points)||0};
+}
 // This week's opponent from Sleeper's matchups: their set lineup, live points, and team name
 function opponent(mine,mm,rosters,users){
   if(!Array.isArray(mm))return null;
@@ -220,6 +236,26 @@ function winProb(a,b){
   const t=1/(1+0.3275911*Math.abs(z)/Math.SQRT2),y=1-((((1.061405429*t-1.453152027)*t+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-z*z/2);
   return 0.5*(1+(z<0?-y:y));
 }
+// Guillotine: the chance you're the week's lowest score. Each team's score varies around its projection (about 22%,
+// at least 10 points, like the win chance), simulated a few thousand times.
+function chopOdds(me,others,sims=4000,rng=Math.random){
+  const all=[{name:"You",me:true,...me},...others],sd=t=>Math.max(10,0.22*t.proj);
+  const g=()=>{let u=0,v=0;while(!u)u=rng();while(!v)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)};
+  let low=0;
+  for(let s=0;s<sims;s++){let mine=0,min=Infinity;for(const t of all){const x=t.proj+sd(t)*g();if(t.me)mine=x;if(x<min)min=x}if(mine===min)low++}
+  const sorted=all.slice().sort((a,b)=>a.proj-b.proj);
+  return{risk:low/sims,rank:sorted.length-sorted.findIndex(t=>t.me),left:all.length,me:all[0],lowest:sorted.filter(t=>!t.me).slice(0,2),
+    live:all.some(t=>t.pts>0)?all.slice().sort((a,b)=>(a.pts||0)-(b.pts||0)):null};
+}
+function chopHtml(c,week){
+  const pc=Math.round(c.risk*100),safe=100-pc,low=c.lowest.map(t=>`${esc(t.name)} ${t.proj.toFixed(1)}`).join(" · ");
+  const liveRank=c.live?c.live.length-c.live.findIndex(t=>t.me):null,liveLow=c.live?c.live.find(t=>!t.me):null;
+  return`<div class="mu chop"><div class="mu-top"><span>🪓 Week ${week} · ${c.left} teams left</span><span class="mu-p ${pc<=15?"up":"down"}">${pc}% chop risk</span></div>`+
+    `<div class="mu-bar"><i style="width:${Math.min(98,Math.max(2,safe))}%"></i></div>`+
+    `<div class="mu-s">Projected: you <b>${c.me.proj.toFixed(1)}</b> (${ordinal(c.rank)} of ${c.left}) · lowest: ${low}</div>`+
+    (c.live?`<div class="mu-s">Live: you <b>${(c.me.pts||0).toFixed(1)}</b> (${ordinal(liveRank)} of ${c.left})${liveLow?` · lowest ${esc(liveLow.name)} ${(liveLow.pts||0).toFixed(1)}`:""}</div>`:"")+`</div>`;
+}
+const ordinal=n=>n+(n%100>=11&&n%100<=13?"th":["th","st","nd","rd"][n%10]||"th");
 function matchupHtml(o,my,cur,them,week){
   const p=winProb(my,them),pc=Math.round(p*100),live=o.points+o.myPoints>0;
   return`<div class="mu"><div class="mu-top"><span>Week ${week} vs <b>${esc(o.name)}</b></span><span class="mu-p ${pc>=50?"up":"down"}">${pc}% to win</span></div>`+

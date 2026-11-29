@@ -39,7 +39,22 @@ const rosters = {
        { roster_id: 2, owner_id: "U2", players: ["20", "21", "22", "23", "24", "MIN"], starters: ["20", "21", "22", "23", "24"], settings: { wins: 3, losses: 4, fpts: 820 } }],
   L2: [{ roster_id: 1, owner_id: "U1", players: ["7", "1"], starters: ["7", "1"] }, { roster_id: 2, owner_id: "U2", players: ["9"], starters: ["9"] }],
 };
-const users = { L1: [{ user_id: "U1", display_name: "aj" }, { user_id: "U2", display_name: "rival", metadata: { team_name: "Rival FC" } }],
+// L3, a guillotine league (Sleeper type 3), only there when state.guillotine is "alive" or "chopped": four teams, no
+// head-to-head (every team its own matchup id). Team 3 was chopped in week 7 with T.J. Hockenson, DK Metcalf and Germie
+// Bernard, who are now free agents here. With "chopped", I was chopped in week 6 (empty, locked roster).
+const guillotineLeague = { league_id: "L3", name: "Chop League", roster_positions: ["QB", "RB", "WR", "BN"], scoring_settings: { rec: 1 }, total_rosters: 4,
+  settings: { type: 3, last_chopped_leg: 7, playoff_week_start: 18 } };
+const guillotineRosters = (chopped) => [
+  chopped ? { roster_id: 1, owner_id: "U1", players: [], starters: [], settings: { eliminated: 6, locked: 1 } }
+    : { roster_id: 1, owner_id: "U1", players: ["7", "1", "20", "2"], starters: ["7", "1", "20"], settings: {} },
+  { roster_id: 2, owner_id: "U2", players: ["9", "21", "22"], starters: ["9", "21", "22"], settings: {} },
+  { roster_id: 3, owner_id: "U3", players: [], starters: [], settings: { eliminated: 7, locked: 1 } },
+  { roster_id: 4, owner_id: "U4", players: ["24", "30", "31"], starters: ["0", "30", "31"], settings: {} },
+];
+const guillotineMatchups = (w, chopped) => guillotineRosters(chopped).map((r) => ({ roster_id: r.roster_id, matchup_id: r.roster_id,
+  starters: w === 7 && r.roster_id === 3 ? ["5", "4", "8"] : r.starters, players: w === 7 && r.roster_id === 3 ? ["5", "4", "8"] : r.players, points: w === 7 ? (r.roster_id === 3 ? 40 : 50 + r.roster_id) : 0 }));
+const users = { L3: [{ user_id: "U1", display_name: "aj" }, { user_id: "U2", display_name: "rival" }, { user_id: "U3", display_name: "gone" }, { user_id: "U4", display_name: "underdog" }],
+  L1: [{ user_id: "U1", display_name: "aj" }, { user_id: "U2", display_name: "rival", metadata: { team_name: "Rival FC" } }],
   L2: [{ user_id: "U1", display_name: "aj" }, { user_id: "U2", display_name: "rival" }] };
 const matchups = {
   L1: [{ roster_id: 1, matchup_id: 1, points: 12.5, starters: rosters.L1[0].starters }, { roster_id: 2, matchup_id: 1, points: 8.1, starters: rosters.L1[1].starters }],
@@ -73,10 +88,13 @@ export function sleeper(pathname) {
   let m;
   if (p === "/state/nfl") return { season: SEASON, week: WEEK, display_week: WEEK, season_type: "regular" };
   // state.dynasty: league ids that are dynasty leagues (Sleeper settings.type 2)
-  if (p.startsWith("/user/") && p.includes("/leagues/")) return leagues.map((l) => (state.dynasty.includes(l.league_id) ? { ...l, settings: { ...l.settings, type: 2 } } : l));
+  if (p.startsWith("/user/") && p.includes("/leagues/")) return [...leagues, ...(state.guillotine ? [guillotineLeague] : [])].map((l) => (state.dynasty.includes(l.league_id) ? { ...l, settings: { ...l.settings, type: 2 } } : l));
+  if (p === "/league/L3/rosters") return guillotineRosters(state.guillotine === "chopped");
+  if ((m = p.match(/^\/league\/L3\/matchups\/(\d+)$/))) return guillotineMatchups(+m[1], state.guillotine === "chopped");
   if (p.startsWith("/user/")) return { user_id: "U1" };
   if (p === "/players/nfl") return Object.fromEntries(Object.entries(players).map(([id, x]) => [id, state.injuries[id] ? { ...x, injury_status: state.injuries[id] } : x]));
   if (p === "/players/nfl/trending/add") return [{ player_id: "30", count: 12345 }, { player_id: "31", count: 800 }];
+  if (p === "/league/L1/rosters" && state.taxi) return rosters.L1.map((r) => r.roster_id === 1 ? { ...r, players: [...r.players, "31"], taxi: ["31"] } : r);
   if ((m = p.match(/^\/league\/(L\d)\/rosters$/))) return m[1] === "L1" && state.bench.length ? rosters.L1.map((r) => r.roster_id === 1 ? { ...r, players: [...r.players, ...state.bench] } : r) : rosters[m[1]];
   if ((m = p.match(/^\/league\/(L\d)\/users$/))) return users[m[1]];
   if ((m = p.match(/^\/league\/(L\d)\/matchups\/(\d+)$/))) {
@@ -121,7 +139,7 @@ export function fantasyPros(url) {
 // state.pushes records notifications sent to push services; state.injuries adds injury statuses to Sleeper's projections.
 // state.bench adds players to my L1 roster's bench (used by the reminder tests)
 // state.finalWeeks: weeks whose NFL games all count as final in the schedule (for the weekly recap)
-export const state = { fpDown: false, calls: [], pushes: [], injuries: {}, bench: [], finalWeeks: [], dynasty: [], ddDown: false };
+export const state = { fpDown: false, calls: [], pushes: [], injuries: {}, bench: [], finalWeeks: [], dynasty: [], ddDown: false, guillotine: null, taxi: false };
 export async function workerFetch(input, init = {}) {
   const url = String(input instanceof Request ? input.url : input);
   state.calls.push(url);
