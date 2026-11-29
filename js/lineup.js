@@ -40,9 +40,8 @@ const rankTxt=c=>c.rp===Infinity?"--":(c.pr?c.pr+" · ":"")+"#"+c.rp;
 const fmtKick=d=>d.toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"});
 const ptsHtml=v=>v==null?"":`<div class="pts">${v} pts</div>`;
 function render(lg,roster,cur,players,ranks,opts){
-  const {starters,src}=cur,fmt=leagueFormat(lg);
+  const {starters,src}=cur;
   const pv=c=>opts.pts?opts.pts(players[c.id]):null;
-  const tvTag=c=>{const v=tradeValue(players[c.id],fmt,c.id);return v==null?"":` <span class="tv">TV ${v}${trendHtml(tradeTrend(players[c.id],fmt,c.id))}</span>`};
   const slots=lg.roster_positions.filter(p=>!NON.has(p));
   const cands=candidates(roster,starters,players,ranks,opts.allowDoubt),byId=Object.fromEntries(cands.map(c=>[c.id,c]));
   // Kickoff/weather from the NFL schedule; once a player's game starts he's locked: starters stay put, bench players can't come in
@@ -73,7 +72,7 @@ function render(lg,roster,cur,players,ranks,opts){
     const notes=[];if(opts.games&&!gm(c))notes.push("BYE");else if(c.rp===Infinity&&(ranks[c.pos]||(["RB","WR","TE"].includes(c.pos)&&ranks.FLEX)))notes.push(opts.games?"UNRANKED":"UNRANKED (bye?)");if(c.inj)notes.push(c.inj);
     const cc=!fixed[i]&&old.has(c.id)?rival(c,s):null,ccp=cc&&ptsOf(cc);
     const ccHtml=cc?`<div class="cc">Close call: ${esc(cc.name)} (${esc(rk(cc))}${ccp!=null?` · ${ccp} pts`:""})</div>`:"";
-    h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${tvTag(c)}${notes.length?`<div class="n">${esc(notes.join(", "))}</div>`:""}${gameLine(c)}${ccHtml}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`});
+    h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${notes.length?`<div class="n">${esc(notes.join(", "))}</div>`:""}${gameLine(c)}${ccHtml}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`});
   const hasL=c=>ranks[c.pos]||(["RB","WR","TE"].includes(c.pos)&&ranks.FLEX);
   const tg=c=>c.out?` (${c.inj||"out"})`:!c.pos||!hasL(c)?"":c.rp===Infinity?" (unranked)":` (${c.pr?c.pr+", ":""}#${c.rp})`;
   const byName=(a,b)=>a.name.localeCompare(b.name);
@@ -86,7 +85,7 @@ function render(lg,roster,cur,players,ranks,opts){
   else h+=`<h3 class="swh">Make these swaps</h3>`+swapsHtml(pairSwaps(starts,sits,{slots,starters,line,gm,fits}),{rk,ptsOf,close});
   h+=`</div>`;
   const bench=cands.filter(c=>!nw.has(c.id)).sort((a,b)=>a.rp===b.rp?a.name.localeCompare(b.name):a.rp<b.rp?-1:1);
-  if(bench.length)h+=`<div class="bn"><h3>Bench</h3>`+bench.map(c=>`<div class="slot"><span class="s">BN</span><span>${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${tvTag(c)}${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`).join("")+`</div>`;
+  if(bench.length)h+=`<div class="bn"><h3>Bench</h3>`+bench.map(c=>`<div class="slot"><span class="s">BN</span><span>${esc(c.name)} <span class="r">${esc(c.pos)} ${esc(c.team||"")}</span>${c.inj?`<div class="n">${esc(c.inj)}</div>`:""}${gameLine(c)}</span><span class="r">${esc(rankTxt(c))}${ptsHtml(pv(c))}</span></div>`).join("")+`</div>`;
   if(opts.debug)h+=debugBlock(slots,starters,line,src,players,byId);
   if(opts.collect)opts.collect.push({leagueId:lg.league_id,leagueName:lg.name,scoring:opts.scoring,rankingsPub:opts.pub,result:{matchup:mu,
     slots:slots.map((s,i)=>{const c=line[i];return c?{slot:s,name:c.name,pos:c.pos,team:c.team||"",rank:rankTxt(c),pts:pv(c)}:{slot:s,name:null}}),
@@ -137,10 +136,9 @@ async function run(force,auto){
     const need=[...new Set(idx.map(i=>scOf(leagues[i])))],ptsNeed=[...new Set(idx.map(i=>leagueFormat(leagues[i]).sc))];
     st.textContent=`Loading ${srcLabel(source)} rankings…`;
     // Rankings from the chosen source; Sleeper projections (in each league's own scoring) for the points; trade values for TV tags
-    const [rk,pj,,users,games]=await Promise.all([
+    const [rk,pj,users,games]=await Promise.all([
       Promise.all(need.map(sc=>rankLists(source,"week",state.season,week,sc))),
       Promise.all(ptsNeed.map(sc=>rankLists("sleeper","week",state.season,week,sc).catch(()=>null))),
-      apiBase()?ensureValues(idx.map(i=>leagues[i])):null,
       // Team names for the matchup preview (Sleeper leagues with a matchup this week)
       Promise.all(leagues.map((lg,i)=>Array.isArray(matchups[i])&&matchups[i].length?api(`/league/${lg.league_id}/users`).catch(()=>[]):null)),
       gameInfo(state,week).catch(()=>null)]);
@@ -150,7 +148,7 @@ async function run(force,auto){
     if(!Object.keys(R).length){const e=rk.flat().find(r=>r.err);throw e?e.err:new Error(`${srcLabel(source)} week ${week} rankings aren't published yet.`)}
     ptsNeed.forEach((sc,j)=>{const res=pj[j];if(!res)return;const t={};LISTS.forEach(([k],n)=>{const r=res[n];if(r&&r.ps&&r.ps.length)t[k]={table:parseList(listText(r.ps),k),pts:Object.fromEntries(r.ps.map(p=>[p.r,p.pts]))}});if(Object.keys(t).length)P[sc]=t});
     st.textContent=`Season ${state.season}, week ${week}. ${idx.length} league(s). ${srcLabel(source)}${source==="sleeper"?"":" rankings"} updated ${fmtTime(Math.max(...Object.values(pubs)))}.`;
-    showWarn("l_warn",[...rk.map(r=>r.warn),...pj.map(r=>r&&r.warn),Object.keys(P).length?null:"Sleeper projections didn't load, so projected points and the matchup preview are missing.",...(apiBase()?valueWarns(undefined,false):[]),...espnErrors.map(e=>`ESPN league ${e.leagueId}: ${e.error}`)]);
+    showWarn("l_warn",[...rk.map(r=>r.warn),...pj.map(r=>r&&r.warn),Object.keys(P).length?null:"Sleeper projections didn't load, so projected points and the matchup preview are missing.",...espnErrors.map(e=>`ESPN league ${e.leagueId}: ${e.error}`)]);
     // Doubtful players aren't started; the per-slot debug table shows only with ?debug in the address
     const opts={allowDoubt:false,debug:DEBUG,collect:[]};
     leagues.forEach((lg,i)=>{

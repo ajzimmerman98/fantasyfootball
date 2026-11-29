@@ -21,13 +21,14 @@ test("lineup: rankings, projected points, matchup preview, kickoff, weather and 
   assert.match(c, /Week 8 vs Rival FC \d+% to win/);
   assert.match(c, /Projected: you [\d.]+ · them [\d.]+/);
   assert.match(c, /score 12\.5–8\.1/);
-  assert.match(c, /Josh Allen QB BUF TV \d+.*@ MIA ?Very windy/);   // outdoor game, 22 mph forecast
+  assert.match(c, /Josh Allen QB BUF Sun .*@ MIA ?Very windy/);   // outdoor game, 22 mph forecast
   assert.match(c, /Bijan Robinson RB ATL.*vs NYJ/);               // ATL has a roof: no weather flags
   assert.doesNotMatch(c, /Bijan Robinson RB ATL[^|]*Windy/);
   assert.match(c, /🔒 Locked · in progress vs MIN/);              // Jameson Williams, DET game under way
   assert.match(c, /🔒 3 starters already playing or done, so they stay put\./); // Jameson Williams and T.J. Hockenson (in progress), DK Metcalf (final)
   assert.match(c, /24\.1 pts/);
-  assert.match(c, /Breece Hall RB NYJ TV \d+ UNRANKED Sun/);        // has a game, so not "bye?"                                    // Sleeper projection for Josh Allen
+  assert.ok(!(await page.$("#out .tv")), "no trade value tags on the Lineup tab");
+  assert.match(c, /Breece Hall RB NYJ UNRANKED Sun/);        // has a game, so not "bye?"                                    // Sleeper projection for Josh Allen
   // Locked players aren't moved: Germie Bernard (PIT, final) stays on the bench, Metcalf (PIT) stays in
   assert.doesNotMatch(c, /Start Germie Bernard/);
   assert.doesNotMatch(c, /bench DK Metcalf/);
