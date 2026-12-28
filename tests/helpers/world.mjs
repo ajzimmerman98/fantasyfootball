@@ -13,6 +13,7 @@ export const fixtures = {
   tradeValues: read("trade-values.json"),
   fantasycalc: read("fantasycalc.json"),
   projections: read("sleeper-projections.json"),
+  standings: read("espn-standings.json"), // ESPN standings, late 2026: BUF won its division, MIA, NYJ and ATL are eliminated
   dynasty: { 14: read("dynasty-daddy-14.json"), 0: read("dynasty-daddy-0.json") }, // Dynasty Daddy's own values, and KeepTradeCut's
   espnLeague,
 };
@@ -147,6 +148,7 @@ export async function workerFetch(input, init = {}) {
     state.pushes.push({ url, headers: init.headers, body: init.body });
     return new Response("", { status: url.includes("/gone") ? 410 : 201 });
   }
+  if (url.startsWith("https://site.api.espn.com/apis/v2/sports/football/nfl/standings")) return new Response(fixtures.standings);
   if (url.startsWith("https://site.api.espn.com/")) {
     const wk = +new URL(url).searchParams.get("week");
     if (!state.finalWeeks.includes(wk)) return new Response(JSON.stringify(schedule));
