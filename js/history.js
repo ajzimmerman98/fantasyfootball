@@ -3,7 +3,7 @@
 // ---------- League history tab ----------
 // Walks a Sleeper league back through previous_league_id. Each season: users, rosters, winners bracket and regular-season
 // matchups, reduced to games between managers (user ids carry across seasons). Finished seasons are cached on the device.
-const HI_CACHE="hist_v2_"; // v2 adds the draft, transactions and player points
+const HI_CACHE="hist_v3_"; // v2 adds the draft, transactions and player points; v3 each team's best possible lineup per week
 async function histSeason(id,curWeek){
   try{const c=JSON.parse(store.get(HI_CACHE+id)||"null");if(c)return c}catch(e){}
   const [lg,users,rosters,bracket,drafts]=await Promise.all([api(`/league/${id}`,true),api(`/league/${id}/users`).catch(()=>[]),api(`/league/${id}/rosters`,true).catch(()=>[]),api(`/league/${id}/winners_bracket`,true).catch(()=>[]),api(`/league/${id}/drafts`).catch(()=>[])]);
@@ -20,8 +20,13 @@ async function histSeason(id,curWeek){
     Promise.all(Array.from({length:upto},(_,i)=>api(`/league/${id}/matchups/${i+1}`,!done).catch(()=>[]))),
     Promise.all(Array.from({length:txWeeks},(_,i)=>api(`/league/${id}/transactions/${i+1}`,!done).catch(()=>[]))),
     dr?api(`/draft/${dr.draft_id}/picks`).catch(()=>[]):[]]);
-  const games=[],seasonPts={},starts=[];
+  const games=[],seasonPts={},starts=[],opt=[];
+  const slots=(lg.roster_positions||[]).filter(s=>!NON.has(s)),posOf=pid=>HI&&HI.sl&&HI.sl.players[pid]?HI.sl.players[pid].p:null;
   weeks.forEach((ms,i)=>{const by={};for(const m of ms||[]){
+      // Points left on the bench: the best lineup this week's points allowed (players without a known position left out)
+      const pp=m.players_points||{},ids=Object.keys(pp).filter(id=>posOf(id)),val={},pos={};
+      for(const id of ids){val[id]=+pp[id]||0;pos[id]=posOf(id)}
+      if(ids.length){const act=+(+m.points||0).toFixed(2);opt.push([i+1,own[m.roster_id],act,+Math.max(act,lineupStrength(ids,slots,val,pos)).toFixed(2)])}
       if(m.matchup_id!=null)(by[m.matchup_id]||(by[m.matchup_id]=[])).push(m);
       // Every player's points (season totals for the draft recap) and starters' points by team (trades, pickups)
       for(const [pid,v] of Object.entries(m.players_points||{}))seasonPts[pid]=(seasonPts[pid]||0)+(+v||0);
@@ -45,7 +50,9 @@ async function histSeason(id,curWeek){
   for(const m of b){for(const t of [m.t1,m.t2])if(typeof t==="number")po.add(ow(t));if(m.w&&m.l){pw[ow(m.w)]=(pw[ow(m.w)]||0)+1;pl[ow(m.l)]=(pl[ow(m.l)]||0)+1}}
   const out={id,season:+lg.season,name:lg.name,prev:lg.previous_league_id&&lg.previous_league_id!=="0"?lg.previous_league_id:null,done,weeks:upto,names,games,
     champ:fin&&fin.w?ow(fin.w):null,runner:fin&&fin.l?ow(fin.l):null,third:third&&third.w?ow(third.w):null,playoffs:[...po].filter(Boolean),pw,pl,
-    seasonPts,starts,trades,adds,draft};
+    seasonPts,starts,trades,adds,draft,opt,
+    // Final places from the playoff bracket: a game's winner takes place p, its loser p+1
+    places:Object.fromEntries(b.filter(m=>m.p&&m.w&&m.l).flatMap(m=>[[ow(m.w),m.p],[ow(m.l),m.p+1]]))};
   if(done)store.set(HI_CACHE+id,JSON.stringify(out));
   return out;
 }
@@ -122,6 +129,75 @@ function hiExtrasHtml(){
     ex.pickups.map(p=>`<div class="hrow${p.o===me?" me":""}"><span>${P(p.pid)}</span><b>${Math.round(p.pts)}</b><div class="m">${N(p.o)} · ${p.season} week ${p.w}${p.bid?` · $${p.bid}`:""}</div></div>`).join(""):`<div class="ok">No pickups have scored yet.</div>`)+
     (mv.length?`<h3 class="hsub">Most moves</h3><div class="ok">${mv.slice(0,5).map(([o,n])=>`${N(o)} ${n}`).join(" · ")}</div>`:"")+`</div>`;
   return h;
+}
+// ---------- Season wrap-up: one season, from your side ----------
+const ord=n=>n+(n%100>=11&&n%100<=13?"th":["th","st","nd","rd"][n%10]||"th");
+function hiWrap(s,me,ex){
+  const mine=s.games.filter(g=>g[1]===me||g[3]===me).map(([w,a,pa,b,pb])=>a===me?{w,opp:b,my:pa,them:pb}:{w,opp:a,my:pb,them:pa});
+  if(!mine.length)return null;
+  // Regular-season standings: wins, then points for
+  const tab={};for(const [w,a,pa,b,pb] of s.games)for(const [x,px,py] of [[a,pa,pb],[b,pb,pa]]){const t=tab[x]||(tab[x]={o:x,w:0,l:0,t:0,pf:0,pa:0});px>py?t.w++:px<py?t.l++:t.t++;t.pf+=px;t.pa+=py}
+  const stand=Object.values(tab).sort((a,b)=>(b.w+b.t/2)-(a.w+a.t/2)||b.pf-a.pf),me_=tab[me],seed=stand.indexOf(me_)+1;
+  const pfRank=Object.values(tab).sort((a,b)=>b.pf-a.pf).indexOf(me_)+1,paRank=Object.values(tab).sort((a,b)=>b.pa-a.pa).indexOf(me_)+1;
+  // All-play this season
+  const byW={};for(const [w,a,pa,b,pb] of s.games){(byW[w]||(byW[w]=[])).push([a,pa],[b,pb])}
+  let aw=0,al=0;for(const sc of Object.values(byW)){const m=sc.find(x=>x[0]===me);if(m)for(const [y,py] of sc)if(y!==me){m[1]>py?aw++:m[1]<py&&al++}}
+  const wins=mine.filter(g=>g.my>g.them),losses=mine.filter(g=>g.my<g.them);
+  // MVPs: points scored in your starting lineup
+  const mvp={};for(const [w,o,pid,v] of s.starts)if(o===me)mvp[pid]=(mvp[pid]||0)+v;
+  const mvps=Object.entries(mvp).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  // Bench: points your best possible lineup would have scored, beyond what you scored
+  const op=(s.opt||[]).filter(x=>x[1]===me),left=op.reduce((t,x)=>t+(x[3]-x[2]),0),worstB=op.slice().sort((a,b)=>(b[3]-b[2])-(a[3]-a[2]))[0];
+  // Games you lost that your best lineup would have won
+  const couldWin=op.filter(([w,,act,best])=>{const g=mine.find(x=>x.w===w);return g&&g.my<g.them&&best>g.them}).length;
+  const pick=ex.pickups.concat([]).filter(p=>p.season===s.season&&p.o===me)[0]||null;
+  const myTrades=ex.trades.filter(t=>t.season===s.season&&t.sides.some(x=>x.o===me)).map(t=>{const m=t.sides.find(x=>x.o===me),o=t.sides.filter(x=>x.o!==me);return{t,net:m.pts-o.reduce((a,x)=>a+x.pts,0),m}});
+  const bestT=myTrades.slice().sort((a,b)=>b.net-a.net)[0],worstT=myTrades.length>1?myTrades.slice().sort((a,b)=>a.net-b.net)[0]:null;
+  const draft=(s.draft||[]).length?hiDraft(s):null,dg=draft&&draft.order.find(([o])=>o===me);
+  const place=s.places&&s.places[me];
+  const finish=s.champ===me?"🏆 Champion":place?`${ord(place)} place`:s.done&&s.playoffs.length&&!s.playoffs.includes(me)?`Missed the playoffs (${ord(seed)} of ${stand.length})`:s.done?`${ord(seed)} of ${stand.length}`:`${ord(seed)} of ${stand.length} so far`;
+  // League awards this season
+  const allTop={};for(const [w,o,pid,v] of s.starts)allTop[o+"|"+pid]=(allTop[o+"|"+pid]||0)+v;
+  const hi=s.games.flatMap(([w,a,pa,b,pb])=>[[pa,a,w],[pb,b,w]]).sort((x,y)=>y[0]-x[0])[0];
+  const luck=Object.keys(tab).map(o=>{let w2=0,l2=0;for(const sc of Object.values(byW)){const m=sc.find(x=>x[0]===o);if(m)for(const [y,py] of sc)if(y!==o){m[1]>py?w2++:m[1]<py&&l2++}}const t=tab[o],n=t.w+t.l+t.t;return{o,d:(t.w+t.t/2)/Math.max(1,n)-w2/Math.max(1,w2+l2)}}).sort((a,b)=>a.d-b.d);
+  return{season:s.season,done:s.done,weeks:s.weeks,finish,seed,teams:stand.length,rec:me_,pfRank,paRank,aw,al,
+    best:mine.slice().sort((a,b)=>b.my-a.my)[0],worst:mine.slice().sort((a,b)=>a.my-b.my)[0],
+    lucky:wins.slice().sort((a,b)=>a.my-b.my)[0]||null,tough:losses.slice().sort((a,b)=>b.my-a.my)[0]||null,
+    mvps,left,worstB:worstB&&worstB[3]-worstB[2]>=0.5?worstB:null,couldWin,hasOpt:op.length>0,pick,bestT,worstT,dg,
+    awards:{champ:s.champ,most:stand.slice().sort((a,b)=>b.pf-a.pf)[0],hi,unlucky:luck[0],lucky:luck[luck.length-1]}};
+}
+function hiWrapHtml(){
+  const {seasons,me,ex,pn,agg}=HI,N=o=>esc(agg.name[o]||"Manager"),P=id=>{const p=pn[id]||(HI.sl.players[id]?{n:HI.sl.players[id].n,p:HI.sl.players[id].p}:null);return p?esc(p.n):`Player ${esc(id)}`};
+  const avail=seasons.filter(s=>s.games.some(g=>g[1]===me||g[3]===me)).map(s=>s.season);
+  if(!avail.length)return"";
+  const season=avail.includes(HI.wseason)?HI.wseason:avail[avail.length-1],s=seasons.find(x=>x.season===season),W=hiWrap(s,me,ex);
+  if(!W){HI.wrapText="";return""}
+  const f1=v=>v.toFixed(1),g=x=>`${f1(x.my)}–${f1(x.them)} vs ${N(x.opp)}, week ${x.w}`,R=[],T=[];
+  const row=(a,b,c,cls="")=>{R.push(`<div class="hrow"><span>${a}</span><b class="${cls}">${b}</b>${c?`<div class="m">${c}</div>`:""}</div>`)};
+  row("Record",`${rec(W.rec)}`,`${ord(W.pfRank)} in points for (${num(W.rec.pf)}) · ${ord(W.paRank)} most against (${num(W.rec.pa)}) · all-play ${W.aw}-${W.al}`);
+  row("Best week",f1(W.best.my),g(W.best),"w");row("Worst week",f1(W.worst.my),g(W.worst),"l");
+  if(W.lucky)row("Luckiest win",f1(W.lucky.my),g(W.lucky));
+  if(W.tough)row("Toughest loss",f1(W.tough.my),g(W.tough));
+  if(W.mvps.length)row("MVP",`${P(W.mvps[0][0])}`,`${Math.round(W.mvps[0][1])} pts in your lineup${W.mvps.length>1?` · then ${W.mvps.slice(1).map(([id,v])=>`${P(id)} ${Math.round(v)}`).join(", ")}`:""}`);
+  if(W.pick)row("Best pickup",P(W.pick.pid),`${Math.round(W.pick.pts)} pts after you added him in week ${W.pick.w}${W.pick.bid?` for $${W.pick.bid}`:""}`);
+  if(W.bestT)row(W.worstT?"Best trade":"Trade",`${W.bestT.net>=0?"+":""}${f1(W.bestT.net)}`,`Week ${W.bestT.t.w}: got ${W.bestT.m.gets.map(P).join(", ")||"picks"}`,W.bestT.net>=0?"w":"l");
+  if(W.worstT&&W.worstT!==W.bestT&&W.worstT.net<0)row("Worst trade",f1(W.worstT.net),`Week ${W.worstT.t.w}: got ${W.worstT.m.gets.map(P).join(", ")||"picks"}`,"l");
+  if(W.dg)row("Draft",W.dg[1].grade,`${Math.round(W.dg[1].pts)} pts from your picks · best: ${W.dg[1].best?`${P(W.dg[1].best.pid)} (round ${W.dg[1].best.r})`:"—"}`);
+  if(W.hasOpt)row("Left on the bench",num(W.left),`${W.worstB?`Most in week ${W.worstB[0]}: ${f1(W.worstB[3]-W.worstB[2])}`:"Every week was your best lineup"}${W.couldWin?` · ${W.couldWin} loss${W.couldWin>1?"es":""} your best lineup would have won`:""}`);
+  const A=W.awards,aw=[];
+  if(A.champ)aw.push(`🏆 Champion: ${N(A.champ)}`);
+  if(A.most)aw.push(`Most points: ${N(A.most.o)} (${num(A.most.pf)})`);
+  if(A.hi)aw.push(`Highest score: ${N(A.hi[1])} ${f1(A.hi[0])} (week ${A.hi[2]})`);
+  if(A.lucky&&A.lucky.d>0.005)aw.push(`Luckiest: ${N(A.lucky.o)}`);
+  if(A.unlucky&&A.unlucky.d<-0.005)aw.push(`Unluckiest: ${N(A.unlucky.o)}`);
+  const lgName=HI.sl.leagues[+$("hi_league").value]?.name||"";
+  HI.wrapText=[`${lgName} · ${W.season} season${W.done?"":` (through week ${W.weeks})`}`,`${W.finish} · ${rec(W.rec)} · ${num(W.rec.pf)} points (${ord(W.pfRank)})`,
+    `Best week: ${f1(W.best.my)} (week ${W.best.w})`,W.mvps.length?`MVP: ${(pn[W.mvps[0][0]]||{}).n||HI.sl.players[W.mvps[0][0]]?.n||""} (${Math.round(W.mvps[0][1])} pts)`:"",
+    W.pick?`Best pickup: ${(pn[W.pick.pid]||{}).n||""} (${Math.round(W.pick.pts)} pts)`:"",W.hasOpt?`Left on the bench: ${num(W.left)} pts`:"",A.champ?`Champion: ${agg.name[A.champ]||""}`:""].filter(Boolean).join("\n");
+  return`<div class="card hcard wrap"><h2>Season wrap-up <select id="hi_wseason" aria-label="Season">${avail.slice().reverse().map(y=>`<option${y===season?" selected":""}>${y}</option>`).join("")}</select></h2>`+
+    `<div class="wfin">${esc(W.finish)}</div><div class="ok" style="margin-bottom:6px">${W.done?`Final standings, ${W.teams} teams. Stats below are from the regular season.`:`Through week ${W.weeks} of the regular season.`}</div>`+
+    R.join("")+(aw.length?`<h3 class="hsub">League awards</h3><div class="ok">${aw.join(" · ")}</div>`:"")+
+    `<button id="hi_share" class="mini" style="margin-top:10px">Share recap</button></div>`;
 }
 let HI=null;
 async function hiRun(auto){
@@ -236,9 +312,12 @@ function hiRender(){
     luck.map(x=>`<div class="hrow${x.o===me?" me":""}"><span>${N(x.o)}</span><b class="${x.d>0.005?"w":x.d<-0.005?"l":""}">${x.d>=0?"+":""}${(x.d*100).toFixed(1)}%</b><div class="m">Actual ${rec(x.m)} (${pct(x.m)}) · all-play ${x.m.aw}-${x.m.al}${x.m.at?"-"+x.m.at:""} (${(x.ap).toFixed(3).replace(/^0/,"")})${x===luck[0]&&x.d>0?" · luckiest":x===luck[luck.length-1]&&x.d<0?" · unluckiest":""}</div></div>`).join("")+`</div>`;
   // Season by season
   h+=`<div class="card hcard"><h2>Season by season</h2>`+seasonRows.slice().reverse().map(({s,tm,top,pts})=>`<div class="hrow"><span><b>${s.season}</b>${s.done?"":` <span class="r">(${s.weeks?`through week ${s.weeks}`:"not started"})</span>`}</span><span class="r">${s.games.length} games</span><div class="m">${s.champ?`Champion ${esc(tm(s.champ))}${s.third?` · 3rd ${esc(tm(s.third))}`:""} · `:""}${top?`Best record ${esc(tm(top[0]))} ${rec(top[1])}`:""}${pts?` · Most points ${esc(tm(pts[0]))} ${num(pts[1].pf)}`:""}</div></div>`).join("")+`</div>`;
-  $("hi_out").innerHTML=h+hiExtrasHtml();
+  $("hi_out").innerHTML=hiWrapHtml()+h+hiExtrasHtml();
 }
 $("hi_go").onclick=()=>hiRun();
 $("hi_league").onchange=()=>hiLoad().catch(e=>$("hi_status").innerHTML=`<span class="err">${esc(e.message)}</span>`);
-$("hi_out").addEventListener("change",e=>{if(e.target.id==="hi_who"){HI.who=e.target.value;hiRender()}if(e.target.id==="hi_dseason"){HI.dseason=+e.target.value;hiRender()}});
+$("hi_out").addEventListener("change",e=>{if(e.target.id==="hi_who"){HI.who=e.target.value;hiRender()}if(e.target.id==="hi_dseason"){HI.dseason=+e.target.value;hiRender()}if(e.target.id==="hi_wseason"){HI.wseason=+e.target.value;hiRender()}});
+$("hi_out").addEventListener("click",async e=>{if(e.target.id!=="hi_share")return;const t=HI.wrapText;if(!t)return;
+  try{if(navigator.share){await navigator.share({title:"Season wrap-up",text:t});return}}catch(err){if(err&&err.name==="AbortError")return}
+  try{await navigator.clipboard.writeText(t);e.target.textContent="Copied ✓"}catch(err){e.target.textContent="Couldn't copy"}});
 

@@ -388,6 +388,35 @@ test("power rankings: every option ranks both teams", async () => {
   assert.deepEqual(errors, []);
 });
 
+test("history: season wrap-up for your team, with a recap to share", async () => {
+  const { page, errors } = await openApp();
+  await page.click("#tb_hist");
+  await page.click("#hi_go");
+  await page.waitForFunction(() => /games\./.test(document.getElementById("hi_status").textContent), null, { timeout: 30000 });
+  const w = await text(page, "#hi_out .wrap");
+  assert.match(w, /^Season wrap-up 2026 1st of 2 so far Through week 7 of the regular season\./);
+  assert.match(w, /Record 7-0 1st in points for \([\d,]+\) · 2nd most against \([\d,]+\) · all-play 7-0/);
+  assert.match(w, /Best week [\d.]+ [\d.]+–[\d.]+ vs rival, week \d/);
+  assert.match(w, /MVP DK Metcalf \d+ pts in your lineup/);
+  assert.match(w, /Best pickup Germie Bernard \d+ pts after you added him in week 2 for \$12/);
+  assert.match(w, /Trade -[\d.]+ Week 3: got Drake Maye/);         // the only trade, and it cost points
+  assert.match(w, /Draft A\+ \d+ pts from your picks/);
+  assert.match(w, /Left on the bench 0 Every week was your best lineup/);
+  assert.match(w, /League awards Most points: aj/i);
+  assert.match(await page.evaluate(() => HI.wrapText), /^Sleeper League · 2026 season \(through week 7\)\n1st of 2 so far · 7-0 · [\d,]+ points \(1st\)\n/);
+  // Bench and finish on a made-up finished season: week 1 a loss the best lineup would have won, then a title
+  const r = await page.evaluate(() => {
+    const s = { season: 2025, done: true, weeks: 2, champ: "A", playoffs: ["A", "B"], places: { A: 1, B: 2 }, starts: [], trades: [], adds: [], draft: [],
+      games: [[1, "A", 90, "B", 100], [2, "A", 120, "B", 80]], opt: [[1, "A", 90, 112.5, 0], [2, "A", 120, 120]] };
+    return hiWrap(s, "A", { pickups: [], trades: [] });
+  });
+  assert.equal(r.finish, "🏆 Champion");
+  assert.equal(r.left, 22.5);
+  assert.equal(r.couldWin, 1);
+  assert.equal(r.tough.w, 1);
+  assert.deepEqual(errors, []);
+});
+
 test("history: standings, head-to-head and records for the league", async () => {
   const { page, errors } = await openApp();
   await page.click("#tb_hist");
