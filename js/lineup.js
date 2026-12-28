@@ -54,8 +54,7 @@ function render(lg,roster,cur,players,ranks,opts){
   const gameLine=c=>{if(!opts.games)return"";const g=gm(c);if(!g||g.state!=="pre")return"";
     const opp=teamKey(c.team)===g.home?`vs ${g.away}`:`@ ${g.home}`;
     const fl=g.v?.roof==="open"?wxFlags(g.wx).map(([t,k])=>`<span class="chip ${k}">${esc(t)}</span>`).join(""):"";
-    const cl=opts.standings?clinchChip(opts.standings[teamKey(c.team)],opts.week):"";
-    return`<div class="gm">${esc(fmtKick(g.date))} ${esc(opp)}${fl}${cl}</div>`};
+    return`<div class="gm">${esc(fmtKick(g.date))} ${esc(opp)}${fl}</div>`};
   const lockCls=c=>locked(c)?" lk":"",lockIco=c=>locked(c)?`<span class="lki" title="Game started">🔒</span> `:"";
   const nw=new Set(line.filter(Boolean).map(c=>c.id)),old=new Set(realIds(starters));
   // Close calls: rank only compares within one list (QB, FLEX for RB/WR/TE, K, DEF)
@@ -83,7 +82,7 @@ function render(lg,roster,cur,players,ranks,opts){
         if(!poss.includes(pos)||taken[k].has(e.r))continue;
         const g=opts.games?opts.games[teamKey(e.t)]:null;if(opts.games&&(!g||g.state!=="pre"))continue;
         const fp={n:e.n,f:"",l:"",p:pos,t:e.t};
-        best.push({n:e.n,pos,t:e.t,r:e.r,rank:k==="FLEX"?`${pos}${pc[pos]} · FLEX ${e.r}`:pos+e.r,pts:opts.pts?opts.pts(fp):null,kick:g?`${fmtKick(g.date)} ${teamKey(e.t)===g.home?"vs "+g.away:"@ "+g.home}`:"",cl:opts.standings?clinchChip(opts.standings[teamKey(e.t)],opts.week):""});break}}
+        best.push({n:e.n,pos,t:e.t,r:e.r,rank:k==="FLEX"?`${pos}${pc[pos]} · FLEX ${e.r}`:pos+e.r,pts:opts.pts?opts.pts(fp):null,kick:g?`${fmtKick(g.date)} ${teamKey(e.t)===g.home?"vs "+g.away:"@ "+g.home}`:""});break}}
     // A superflex spot: QB or skill player, whoever projects for more
     return best.sort((a,b)=>(b.pts??-1)-(a.pts??-1))[0]||null;
   };
@@ -96,7 +95,7 @@ function render(lg,roster,cur,players,ranks,opts){
     if(my>0||others.some(t=>t.proj>0)){const c=chopOdds({proj:my,pts:opts.chop.myPoints},others);mu={chop:true,my:+my.toFixed(1),risk:Math.round(c.risk*100),left:others.length+1};h+=chopHtml(c,opts.week)}}
   slots.forEach((s,i)=>{const c=line[i];
     if(!c){const f=freeAgentFor(s);
-      h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>Nobody eligible${f?`<div class="fas">➕ Pick up ${esc(f.n)} <span class="r">${esc(f.pos)} ${esc(f.t||"FA")}</span>${f.kick?`<div class="gm">${esc(f.kick)}${f.cl||""}</div>`:""}</div>`:""}</span><span class="r">${f?esc(f.rank):""}${f?ptsHtml(f.pts):""}</span></div>`;return}
+      h+=`<div class="slot"><span class="s">${esc(s.replace("_"," "))}</span><span>Nobody eligible${f?`<div class="fas">➕ Pick up ${esc(f.n)} <span class="r">${esc(f.pos)} ${esc(f.t||"FA")}</span>${f.kick?`<div class="gm">${esc(f.kick)}</div>`:""}</div>`:""}</span><span class="r">${f?esc(f.rank):""}${f?ptsHtml(f.pts):""}</span></div>`;return}
     const notes=[];if(opts.games&&!gm(c))notes.push("BYE");else if(c.rp===Infinity&&(ranks[c.pos]||(["RB","WR","TE"].includes(c.pos)&&ranks.FLEX)))notes.push(opts.games?"UNRANKED":"UNRANKED (bye?)");if(c.inj)notes.push(c.inj);
     const cc=!fixed[i]&&old.has(c.id)?rival(c,s):null,ccp=cc&&ptsOf(cc);
     const ccHtml=cc?`<div class="cc">Close call: ${esc(cc.name)} (${esc(rk(cc))}${ccp!=null?` · ${ccp} pts`:""})</div>`:"";
@@ -177,13 +176,12 @@ async function run(force,auto){
     const need=[...new Set(idx.map(i=>scOf(leagues[i])))],ptsNeed=[...new Set(idx.map(i=>leagueFormat(leagues[i]).sc))];
     st.textContent=`Loading ${srcLabel(source)} rankings…`;
     // Rankings from the chosen source; Sleeper projections (in each league's own scoring) for the points; trade values for TV tags
-    const [rk,pj,users,games,standings]=await Promise.all([
+    const [rk,pj,users,games]=await Promise.all([
       Promise.all(need.map(sc=>rankLists(source,"week",state.season,week,sc))),
       Promise.all(ptsNeed.map(sc=>rankLists("sleeper","week",state.season,week,sc).catch(()=>null))),
       // Team names for the matchup preview (Sleeper leagues with a matchup this week)
       Promise.all(leagues.map((lg,i)=>Array.isArray(matchups[i])&&matchups[i].length?api(`/league/${lg.league_id}/users`).catch(()=>[]):null)),
-      gameInfo(state,week).catch(()=>null),
-      loadStandings(state.season).catch(()=>null)]);
+      gameInfo(state,week).catch(()=>null)]);
     const fatal=rk.flat().find(r=>r.err&&/not Boone/.test(r.err.message));if(fatal)throw fatal.err;
     const R={},P={},pubs={};
     const RAW={};
@@ -200,7 +198,7 @@ async function run(force,auto){
       if(!ranks){cards.push({needs:true,html:`<div class="card"><h2>${esc(lg.name)}</h2><div class="ok">No ${sc==="HALF"?"half-PPR":"PPR"} rankings available.</div></div>`});return}
       const pt=P[leagueFormat(lg).sc];
       const pts=p=>{const k=p&&secOf(p.p),l=pt&&k&&pt[k];if(!l)return null;const r=lookup(l.table,p);return r==null?null:l.pts[r]??null};
-      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,standings,scoring:sc,pub:pubs[sc],week,opp:isGuillotine(lg)?null:opponent(mine,matchups[i],rosters[i],users[i]),chop:isGuillotine(lg)?chopTeams(mine,matchups[i],rosters[i],users[i]):null,
+      cards.push(render(lg,mine,curAll[i],players,ranks,{...opts,pts,games,scoring:sc,pub:pubs[sc],week,opp:isGuillotine(lg)?null:opponent(mine,matchups[i],rosters[i],users[i]),chop:isGuillotine(lg)?chopTeams(mine,matchups[i],rosters[i],users[i]):null,
         lists:RAW[sc],rostered:rosters[i].flatMap(r=>r.players||[])}));
     });
     // A summary bar, then leagues with something to change first; the ones already set follow, collapsed
