@@ -62,7 +62,8 @@ async function faRun(auto){
       const mm=await api(`/league/${lg.league_id}/matchups/${w}`).catch(()=>[]),m=(mm||[]).find(x=>x.roster_id===gone.roster_id);
       chopped[lg.league_id]={week:w,names:new Set((m&&m.players||[]).map(id=>sl.players[id]).filter(Boolean).map(p=>norm(p.n||`${p.f} ${p.l}`)))};
     }));
-    FA={user,ts:FA&&FA.sl===sl?FA.ts:Date.now(),sl,source,kind,lists,chopped};
+    const standings=await loadStandings(sl.state.season).catch(()=>null);
+    FA={user,ts:FA&&FA.sl===sl?FA.ts:Date.now(),sl,source,kind,lists,chopped,standings};
     const last=store.get("fa_league");
     $("fa_league").innerHTML=idx.map(i=>{const n=faCompute(i).filter(x=>x.note&&x.note.up).length;return`<option value="${i}">${esc(sl.leagues[i].name)}${n?` · ${n} upgrade${n>1?"s":""}`:""}</option>`}).join("");
     const keep=idx.find(i=>sl.leagues[i].league_id===last);if(keep!=null)$("fa_league").value=String(keep);
@@ -99,7 +100,7 @@ function faRender(){
   if(!FA)return;
   const i=+$("fa_league").value,pos=$("fa_pos").value,all=faCompute(i);store.set("fa_league",FA.sl.leagues[i].league_id);store.set("fa_pos",pos);
   const row=e=>{const meta=[e.v!=null?`Value ${e.v}${trendText(e.d)}`:"",e.pts!=null?`Proj ${e.pts} pts`:"",e.o!=null?`Rostered ${e.o}%`:"",e.adds?`+${fmtAdds(e.adds)} adds`:""].filter(Boolean).join(" · ");
-    return`<div class="fa"><span class="s">${esc(e.prl)}</span><span>${esc(e.n)} <span class="r">${esc(e.pos)}${e.t?" "+esc(e.t):""}</span>${meta?`<div class="m">${esc(meta)}</div>`:""}${e.note?`<div class="${e.note.up?"up":"bnch"}">${esc(e.note.txt)}</div>`:""}${e.chop?`<div class="chopd">🪓 Just chopped (week ${e.chop})</div>`:""}</span><span class="r">${e.flex?"#"+e.r:""}</span></div>`};
+    return`<div class="fa"><span class="s">${esc(e.prl)}</span><span>${esc(e.n)} <span class="r">${esc(e.pos)}${e.t?" "+esc(e.t):""}</span>${meta?`<div class="m">${esc(meta)}</div>`:""}${e.note?`<div class="${e.note.up?"up":"bnch"}">${esc(e.note.txt)}</div>`:""}${e.chop?`<div class="chopd">🪓 Just chopped (week ${e.chop})</div>`:""}${FA.standings&&e.t&&clinchInfo(FA.standings[teamKey(e.t)],+FA.sl.week)?`<div class="gm">${clinchChip(FA.standings[teamKey(e.t)],+FA.sl.week)}</div>`:""}</span><span class="r">${e.flex?"#"+e.r:""}</span></div>`};
   const lg=FA.sl.leagues[i],sc=faKey(FA.source,lg),fl=faFmtLabel(FA.source,leagueFormat(lg)),vs=isValueSrc(FA.source);
   if(!FA.lists[sc]){$("fa_out").innerHTML=`<div class="card ok">No ${fl} ${vs?"values":"rankings"} available.</div>`;return}
   const elig=new Set(FA.sl.leagues[i].roster_positions.filter(p=>!NON.has(p)).flatMap(s=>FLEX[s]||[s]));

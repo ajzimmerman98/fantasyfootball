@@ -150,6 +150,32 @@ test("dynasty: taxi squad and injured reserve shown on the lineup card", async (
   } finally { state.taxi = false; }
 });
 
+test("playoff picture: players on clinched or eliminated teams get a chip, stronger late in the season", async () => {
+  const { page, errors } = await openApp();
+  await build(page);
+  const c = await card(page, 0);
+  // Josh Allen (BUF, division clinched as the #1 seed) and Omar Cooper (NYJ, eliminated); week 8 is early, so muted
+  assert.match(c, /Josh Allen QB BUF Sun .*@ MIA.*Division clinched \(#1\)/);
+  assert.match(c, /Omar Cooper WR NYJ Sun .*@ ATL ?Eliminated/);
+  assert.match(await page.$eval("#out .chip[title*='division']", (e) => e.className), /c-in/);
+  // The colors by week, and the codes
+  const r = await page.evaluate(() => [
+    clinchInfo({ code: "*", seed: 1 }, 18), clinchInfo({ code: "z", seed: 3 }, 17), clinchInfo({ code: "x", seed: 6 }, 10),
+    clinchInfo({ code: "e", seed: 14 }, 16), clinchInfo({ code: "", seed: 7 }, 18), clinchInfo(null, 18)]);
+  assert.deepEqual(r.map((x) => x && x.slice(0, 2)), [["#1 seed clinched", "c-bad"], ["Division clinched (#3)", "c-flag"], ["Playoffs clinched (#6)", "c-in"],
+    ["Eliminated", "c-flag"], null, null]);
+  // Free Agents show it too
+  await page.click("#tb_fa");
+  await page.selectOption("#fa_src", "ecr:week");
+  await page.click("#fa_go");
+  await page.waitForSelector("#fa_ui:not([hidden])", { timeout: 30000 });
+  await page.selectOption("#fa_pos", "QB");
+  await page.waitForFunction(() => /QB/.test(document.getElementById("fa_out").textContent), null, { timeout: 30000 });
+  const fa = await text(page, "#fa_out");
+  if (/\b(MIA|NYJ|ATL|BUF|JAX|CAR|DEN|DET|SF|CHI)\b/.test(fa)) assert.match(fa, /Eliminated|clinched/);
+  assert.deepEqual(errors, []);
+});
+
 test("lineup: every rankings source builds; saved lineups are kept per source", async () => {
   const env = newEnv();
   const { page, errors } = await openApp({ env, query: "?owner", connect: true });
