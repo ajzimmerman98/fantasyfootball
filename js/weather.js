@@ -104,33 +104,6 @@ function gameInfo(state,week){
     const by={};for(const g of games){by[g.home]=g;by[g.away]=g}return by})();
   GI[k]={ts:Date.now(),p};p.catch(()=>{delete GI[k]});return p;
 }
-// Playoff picture from ESPN's standings. A team with nothing left to play for may give its starters fewer snaps:
-// one that has clinched (above all the #1 seed, late in the season) may rest them, and an eliminated one may play
-// backups and young players. ESPN's codes: * clinched the #1 seed, z or y the division, x a playoff spot, e eliminated.
-const STAND={};
-function loadStandings(season){
-  const c=STAND[season];if(c&&Date.now()-c.ts<30*60e3)return c.p;
-  const p=getJSON(`https://site.api.espn.com/apis/v2/sports/football/nfl/standings?season=${season}`,"ESPN standings").then(j=>{
-    const by={};
-    for(const conf of j.children||[])for(const e of conf.standings?.entries||[]){
-      const t=teamKey(e.team?.abbreviation),st=Object.fromEntries((e.stats||[]).map(s=>[s.name||s.type,s.displayValue??s.value]));
-      if(t)by[t]={code:String(st.clincher||"").trim().toLowerCase(),seed:+st.playoffSeed||null,conf:conf.abbreviation||""};
-    }
-    return by});
-  STAND[season]={ts:Date.now(),p};p.catch(()=>{delete STAND[season]});return p;
-}
-// A team's situation as a chip: [text, color class, longer note]. Stronger colors in the last weeks of the season,
-// when teams actually start resting players. null when the team is still playing for something.
-function clinchInfo(s,week){
-  if(!s||!s.code)return null;
-  const late=week>=17,seed=s.seed?` (#${s.seed})`:"";
-  if(s.code==="*")return["#1 seed clinched",late?"c-bad":"c-flag","Has the top seed locked up: starters may rest"];
-  if(s.code==="z"||s.code==="y")return[`Division clinched${seed}`,late?"c-flag":"c-in","Clinched its division: may rest starters if its seed is settled"];
-  if(s.code==="x")return[`Playoffs clinched${seed}`,late?"c-flag":"c-in","Clinched a playoff spot: may rest starters if its seed is settled"];
-  if(s.code==="e")return["Eliminated",week>=16?"c-flag":"c-in","Out of the playoff race: backups and young players may get more snaps"];
-  return null;
-}
-const clinchChip=(s,week)=>{const c=clinchInfo(s,week);return c?`<span class="chip ${c[1]}" title="${esc(c[2])}">${esc(c[0])}</span>`:""};
 let wxData=null;
 async function wxRun(auto){
   const user=$("user").value.trim(),st=$("w_status");store.set("user",user);
